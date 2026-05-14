@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Receipt - RCPT-000001</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #10b981;
+            --primary-dark: #059669;
+            --bg: #050505;
+            --surface: #111111;
+            --border: rgba(255, 255, 255, 0.1);
+            --text: #ffffff;
+            --text-muted: #9ca3af;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { 
+            background: var(--bg); 
+            color: var(--text); 
+            font-family: 'Inter', sans-serif; 
+            display: flex; 
+            justify-content: center; 
+            align-items: center; 
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .receipt-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 24px;
+            width: 100%;
+            max-width: 500px;
+            padding: 40px;
+            position: relative;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+            overflow: hidden;
+        }
+        .receipt-card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0; height: 6px;
+            background: linear-gradient(to right, var(--primary), var(--primary-dark));
+        }
+        .header { text-align: center; margin-bottom: 40px; }
+        .studio-name { font-size: 24px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 8px; }
+        .receipt-label { 
+            display: inline-block;
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--primary);
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .meta-info { 
+            display: flex; 
+            justify-content: space-between; 
+            margin-bottom: 30px; 
+            padding: 20px 0;
+            border-top: 1px dashed var(--border);
+            border-bottom: 1px dashed var(--border);
+        }
+        .meta-item { display: flex; flex-direction: column; gap: 4px; }
+        .meta-lbl { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+        .meta-val { font-size: 14px; font-weight: 600; }
+
+        .details { margin-bottom: 40px; }
+        .detail-row { display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .detail-lbl { color: var(--text-muted); font-size: 14px; }
+        .detail-val { font-weight: 500; text-align: right; }
+
+        .amount-section { 
+            background: rgba(255,255,255,0.03); 
+            padding: 24px; 
+            border-radius: 16px; 
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .total-lbl { font-size: 13px; color: var(--text-muted); margin-bottom: 8px; }
+        .total-val { font-size: 36px; font-weight: 800; color: var(--primary); }
+
+        .footer { text-align: center; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+        .verified-payment {
+            display: flex; align-items: center; justify-content: center; gap: 6px;
+            margin-top: 20px; color: var(--primary); font-weight: 600; font-size: 12px;
+        }
+        
+        @media print {
+            body { background: white; color: black; }
+            .receipt-card { border: 1px solid #eee; box-shadow: none; }
+            .receipt-card::before { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="receipt-card">
+        <div class="header">
+            <div class="studio-name">Yvonne&#039;s Studio</div>
+            <div class="receipt-label">Official Receipt</div>
+        </div>
+
+        <div class="meta-info">
+            <div class="meta-item">
+                <span class="meta-lbl">Receipt No</span>
+                <span class="meta-val">RCPT-000001</span>
+            </div>
+            <div class="meta-item" style="text-align: right;">
+                <span class="meta-lbl">Date</span>
+                <span class="meta-val">2026-05-14 02:45:52</span>
+            </div>
+        </div>
+
+        <div class="details">
+            <div class="detail-row">
+                <span class="detail-lbl">Client</span>
+                <span class="detail-val">Sophia Mikyle Falcatan</span>
+            </div>
+            <div class="detail-row">
+                <span class="detail-lbl">Service Package</span>
+                <span class="detail-val">PRE DEBUT STUDIO SHOTS</span>
+            </div>
+            <div class="detail-row">
+                <span class="detail-lbl">Payment Type</span>
+                <span class="detail-val">Downpayment</span>
+            </div>
+        </div>
+
+        <div class="amount-section">
+            <div class="total-lbl">Amount Paid</div>
+            <div class="total-val">&#8369;1,000.00</div>
+        </div>
+
+        <div class="footer">
+            <p>Thank you for choosing Yvonne&#039;s Studio!</p>
+            <p>Your booking is now confirmed. We look forward to seeing you!</p>
+            
+            <div class="verified-payment">
+                <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+                Securely Processed via Heartifact
+            </div>
+        </div>
+    </div>
+</body>
+</html>

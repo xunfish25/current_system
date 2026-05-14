@@ -1,0 +1,10 @@
+RECEIPT: Yvonne's Studio
+Receipt No: RCPT-000002
+Date: 2026-05-14 02:19:32
+----------------------------------
+Client: Rogelio Durano
+Service: STUDIO PORTRAIT SHOTS
+Payment Type: Full
+Amount Paid: ₱3,500.00
+----------------------------------
+Thank you for choosing Yvonne's Studio!

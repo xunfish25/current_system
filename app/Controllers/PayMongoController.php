@@ -1,0 +1,886 @@
+<?php
+
+namespace App\Controllers;
+
+use PDO;
+
+class PayMongoController
+{
+
+    private $db;
+    // AES encryption key
+    private $encrypt_key;
+
+    public function __construct(PDO $db)
+    {
+        $this->db = $db;
+        $this->encrypt_key = getenv('PAYMONGO_ENCRYPT_KEY') ?: 'HeartifactPayMongoEncKey2026!!';
+    }
+
+    // ─── Entity Helper (mirrors SupplierController) ────────────────────────────
+
+    private function getOrCreateSupplierEntity(int $userId): array
+    {
+        $stmt = $this->db->prepare("SELECT * FROM entities WHERE owner_id = ? AND type = 'Supplier' LIMIT 1");
+        $stmt->execute([$userId]);
+        $entity = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($entity)
+            return $entity;
+
+        // Auto-create on first access
+        $uStmt = $this->db->prepare("SELECT first_name, last_name FROM users WHERE id = ?");
+        $uStmt->execute([$userId]);
+        $user = $uStmt->fetch(PDO::FETCH_ASSOC);
+        $name = ($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? '') . ' Supplier Store';
+
+        $ins = $this->db->prepare("INSERT INTO entities (owner_id, name, type) VALUES (?, ?, 'Supplier')");
+        $ins->execute([$userId, trim($name)]);
+        return ['id' => $this->db->lastInsertId(), 'owner_id' => $userId, 'name' => $name, 'type' => 'Supplier'];
+    }
+
+    // ─── Encryption Helpers ────────────────────────────────────────────────────
+
+    private function encrypt(string $plaintext): array
+    {
+        $iv = random_bytes(16);
+        $ciphertext = openssl_encrypt($plaintext, 'AES-256-CBC', $this->encrypt_key, OPENSSL_RAW_DATA, $iv);
+        return [
+            'ciphertext' => base64_encode($ciphertext),
+            'iv' => base64_encode($iv),
+        ];
+    }
+
+    private function decrypt(string $ciphertext, string $iv): string
+    {
+        $raw = openssl_decrypt(
+            base64_decode($ciphertext),
+            'AES-256-CBC',
+            $this->encrypt_key,
+            OPENSSL_RAW_DATA,
+            base64_decode($iv)
+        );
+        return $raw ?: '';
+    }
+
+    // ─── Supplier: Show Payment Gateway Page ───────────────────────────────────
+
+    public function paymentGateway()
+    {
+        if (session_status() === PHP_SESSION_NONE)
+            session_start();
+        if (!isset($_SESSION['user_id'])) {
+            header('Location: /current-system/');
+            exit;
+        }
+
+        $userId = (int) $_SESSION['user_id'];
+        $entity = $this->getOrCreateSupplierEntity($userId);
+
+        // Gate: must be the account owner
+        if ((int) $entity['owner_id'] !== $userId) {
+            header('Location: /current-system/access-denied');
+            exit;
+        }
+
+        // Load existing config
+        $stmt = $this->db->prepare("SELECT * FROM supplier_configs WHERE supplier_entity_id = ?");
+        $stmt->execute([$entity['id']]);
+        $config = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        $gatewayEnabled = $config && $config['gateway_enabled'];
+        $publicKey = $config['paymongo_public_key'] ?? '';
+
+        require_once __DIR__ . '/../Views/supplier/payment_gateway.php';
+    }
+
+    // ─── Supplier: Save Encrypted API Keys ────────────────────────────────────
+
+    public function savePaymentGateway()
+    {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE)
+            session_start();
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Not authenticated']);
+            return;
+        }
+
+        $userId = (int) $_SESSION['user_id'];
+        $entity = $this->getOrCreateSupplierEntity($userId);
+
+        // Owner-only gate
+        if ((int) $entity['owner_id'] !== $userId) {
+            echo json_encode(['status' => 'error', 'message' => 'Access denied — supplier owner only.']);
+            return;
+        }
+        $supplierEntityId = (int) $entity['id'];
+
+        $publicKey = trim($_POST['public_key'] ?? '');
+        $secretKey = trim($_POST['secret_key'] ?? '');
+
+        if (!$publicKey || !$secretKey) {
+            echo json_encode(['status' => 'error', 'message' => 'Both keys are required.']);
+            return;
+        }
+        // PHP 7-compatible prefix check
+        if (strpos($publicKey, 'pk_') !== 0) {
+            echo json_encode(['status' => 'error', 'message' => 'Invalid public key format. Must start with pk_live_ or pk_test_']);
+            return;
+        }
+        if (strpos($secretKey, 'sk_') !== 0) {
+            echo json_encode(['status' => 'error', 'message' => 'Invalid secret key format. Must start with sk_live_ or sk_test_']);
+            return;
+        }
+
+        $encrypted = $this->encrypt($secretKey);
+
+        try {
+            $stmt = $this->db->prepare("
+                INSERT INTO supplier_configs (supplier_entity_id, paymongo_public_key, paymongo_secret_key, encryption_iv, gateway_enabled)
+                VALUES (?, ?, ?, ?, 1)
+                ON DUPLICATE KEY UPDATE
+                    paymongo_public_key = VALUES(paymongo_public_key),
+                    paymongo_secret_key = VALUES(paymongo_secret_key),
+                    encryption_iv       = VALUES(encryption_iv),
+                    gateway_enabled     = 1,
+                    updated_at          = CURRENT_TIMESTAMP
+            ");
+            $stmt->execute([$supplierEntityId, $publicKey, $encrypted['ciphertext'], $encrypted['iv']]);
+            echo json_encode(['status' => 'success']);
+        } catch (\PDOException $e) {
+            error_log("PayMongo key save error: " . $e->getMessage());
+            echo json_encode(['status' => 'error', 'message' => 'Database error.']);
+        }
+    }
+
+    // ─── Studio: Get Session Info for Checkout Modal ───────────────────────────
+
+    public function checkoutSessionInfo()
+    {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE)
+            session_start();
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
+            return;
+        }
+
+        $userId = (int) $_SESSION['user_id'];
+
+        $stmt = $this->db->prepare("
+            SELECT e.name as studio_name,
+                   COALESCE(NULLIF(TRIM(u.name),''), CONCAT(TRIM(u.first_name),' ',TRIM(u.last_name))) as owner_name,
+                   u.email
+            FROM entities e
+            JOIN users u ON e.owner_id = u.id
+            WHERE e.owner_id = ? AND e.type = 'Studio'
+            LIMIT 1
+        ");
+        $stmt->execute([$userId]);
+        $info = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$info) {
+            echo json_encode(['status' => 'error', 'message' => 'Studio not found']);
+            return;
+        }
+
+        echo json_encode([
+            'status' => 'success',
+            'studio_name' => $info['studio_name'],
+            'owner_name' => $info['owner_name'],
+            'email' => $info['email'],
+        ]);
+    }
+
+    // ─── Studio: Approve Single Recommendation ────────────────────────────────
+
+    public function approveRecommendation()
+    {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE)
+            session_start();
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
+            return;
+        }
+
+        $userId = $_SESSION['user_id'];
+        $recId = (int) ($_POST['recommendation_id'] ?? 0);
+        $action = $_POST['action'] ?? ''; // 'Approved' or 'Rejected'
+        $rejectionNote = trim($_POST['rejection_note'] ?? '');
+
+        if (!in_array($action, ['Approved', 'Rejected'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Invalid action.']);
+            return;
+        }
+
+        // Verify studio ownership
+        $stmt = $this->db->prepare("SELECT id FROM entities WHERE owner_id = ? AND type = 'Studio' LIMIT 1");
+        $stmt->execute([$userId]);
+        $studioId = $stmt->fetchColumn();
+
+        if (!$studioId) {
+            echo json_encode(['status' => 'error', 'message' => 'Only studio owners can approve.']);
+            return;
+        }
+
+        try {
+            error_log("[APPROVE_REC] ID: $recId, Action: $action, Studio: $studioId");
+            $sql = "UPDATE product_recommendations 
+                    SET status = ?, rejection_note = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND studio_id = ? AND status = 'Pending'";
+            
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute([$action, $action === 'Rejected' ? $rejectionNote : null, $recId, $studioId]);
+
+            if ($stmt->rowCount() > 0) {
+                echo json_encode(['status' => 'success', 'action' => $action]);
+            } else {
+                error_log("[APPROVE_REC] No rows updated. ID: $recId, Studio: $studioId");
+                echo json_encode(['status' => 'error', 'message' => 'Recommendation not found or already processed.']);
+            }
+        } catch (\PDOException $e) {
+            error_log("Approve Recommendation Error: " . $e->getMessage() . " | SQL: " . ($sql ?? 'N/A'));
+            echo json_encode(['status' => 'error', 'message' => 'Database error: ' . $e->getMessage()]);
+        }
+    }
+
+    // ─── Studio: Create PayMongo Checkout Session ─────────────────────────────
+
+    public function createCheckout()
+    {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE)
+            session_start();
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
+            return;
+        }
+
+        $userId = $_SESSION['user_id'];
+        $supplierId = (int) ($_POST['supplier_id'] ?? 0);
+        $recIdsRaw = $_POST['recommendation_ids'] ?? '';
+        $recIds = array_filter(array_map('intval', explode(',', $recIdsRaw)));
+        
+            // Allow direct cart checkout: accept comma-separated product IDs as fallback
+            $productIdsRaw = $_POST['product_ids'] ?? '';
+            $productIds = array_filter(array_map('intval', explode(',', $productIdsRaw)));
+
+        // Shipping / contact / payment method from form
+        $contactPhone = trim($_POST['contact_phone'] ?? '');
+        $paymentMethod = trim($_POST['payment_method'] ?? 'gcash');
+        $shipRegion = trim($_POST['ship_region'] ?? '');
+        $shipProvince = trim($_POST['ship_province'] ?? '');
+        $shipCity = trim($_POST['ship_city'] ?? '');
+        $shipBarangay = trim($_POST['ship_barangay'] ?? '');
+        $shipStreet = trim($_POST['ship_street'] ?? '');
+        $ownerName = trim($_POST['owner_name'] ?? 'Studio Owner');
+        $studioName = trim($_POST['studio_name'] ?? '');
+
+            if (!$supplierId || (empty($recIds) && empty($productIds))) {
+                echo json_encode(['status' => 'error', 'message' => 'Missing supplier or recommendation IDs.']);
+                return;
+        }
+
+        // Verify studio ownership
+        $stmt = $this->db->prepare("SELECT id FROM entities WHERE owner_id = ? AND type = 'Studio' LIMIT 1");
+        $stmt->execute([$userId]);
+        $studioId = $stmt->fetchColumn();
+
+        if (!$studioId) {
+            echo json_encode(['status' => 'error', 'message' => 'Studio owner access required.']);
+            return;
+        }
+
+        try {
+            // Fetch approved recommendations + product details (or direct products if product_ids provided)
+            if (!empty($recIds)) {
+                $placeholders = implode(',', array_fill(0, count($recIds), '?'));
+                $params = array_merge($recIds, [$studioId]);
+                $stmt = $this->db->prepare("
+                    SELECT pr.id, pr.supplier_id, pr.product_id,
+                           sp.item_name as product_name,
+                           sp.tax_inclusive_price as unit_price
+                    FROM product_recommendations pr
+                    JOIN supplier_products sp ON pr.product_id = sp.id
+                    WHERE pr.id IN ($placeholders)
+                      AND pr.studio_id = ?
+                      AND pr.status = 'Approved'
+                      AND pr.batch_order_id IS NULL
+                ");
+                $stmt->execute($params);
+                $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            } else {
+                $placeholders = implode(',', array_fill(0, count($productIds), '?'));
+                $stmt = $this->db->prepare("
+                    SELECT NULL as id, sp.supplier_id, sp.id as product_id,
+                           sp.item_name as product_name,
+                           sp.tax_inclusive_price as unit_price
+                    FROM supplier_products sp
+                    WHERE sp.id IN ($placeholders)
+                ");
+                $stmt->execute($productIds);
+                $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            }
+
+            if (empty($items)) {
+                echo json_encode(['status' => 'error', 'message' => 'No approved items found (may already be in another batch).']);
+                return;
+            }
+
+            // Verify all items belong to same supplier
+            $supplierIds = array_unique(array_column($items, 'supplier_id'));
+            if (count($supplierIds) > 1 || $supplierIds[0] != $supplierId) {
+                echo json_encode(['status' => 'error', 'message' => 'All items must belong to the same supplier.']);
+                return;
+            }
+
+            // Fetch supplier's API keys
+            $keys = $this->getSupplierKeys($supplierId);
+            $secretKey = $keys['secret_key'] ?? '';
+            
+            // Get supplier name for display
+            $stmt = $this->db->prepare("SELECT name FROM entities WHERE id = ?");
+            $stmt->execute([$supplierId]);
+            $supplierName = $stmt->fetchColumn() ?: 'Supplier';
+            $config = ['supplier_name' => $supplierName]; // For backward compatibility in mapping
+
+            if (!$secretKey) {
+                echo json_encode(['status' => 'error', 'message' => 'Supplier has not configured their PayMongo gateway yet.']);
+                return;
+            }
+
+
+            // Calculate totals (12% VAT already inclusive in tax_inclusive_price)
+            $subtotal = array_sum(array_column($items, 'unit_price'));
+            $vatAmount = round($subtotal * 0.12 / 1.12, 2); // Extract VAT from VAT-inclusive price
+            $totalAmount = round($subtotal, 2);
+
+            // Build PayMongo line items
+            $lineItems = array_map(function($item) use ($config) {
+                return [
+                    'currency' => 'PHP',
+                    'amount' => (int) round($item['unit_price'] * 100), // centavos
+                    'name' => $item['product_name'],
+                    'quantity' => 1,
+                    'description' => 'Approved by studio — supplier: ' . $config['supplier_name'],
+                ];
+            }, $items);
+
+            // Create batch_order record first
+            $this->db->beginTransaction();
+
+            $stmt = $this->db->prepare("
+                INSERT INTO batch_orders 
+                    (studio_id, supplier_id, total_amount, vat_amount, status,
+                     contact_phone, payment_method, shipping_region, shipping_province,
+                     shipping_city, shipping_barangay, shipping_street)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $stmt->execute([
+                $studioId,
+                $supplierId,
+                $totalAmount,
+                $vatAmount,
+                $contactPhone,
+                $paymentMethod,
+                $shipRegion,
+                $shipProvince,
+                $shipCity,
+                $shipBarangay,
+                $shipStreet
+            ]);
+            $batchOrderId = $this->db->lastInsertId();
+
+            // Insert line items
+            foreach ($items as $item) {
+                $recId = !empty($item['id']) ? $item['id'] : null;
+                $itemStmt = $this->db->prepare("
+                    INSERT INTO batch_order_items (batch_order_id, recommendation_id, product_id, product_name, unit_price, quantity, line_total)
+                    VALUES (?, ?, ?, ?, ?, 1, ?)
+                ");
+                $itemStmt->execute([$batchOrderId, $recId, $item['product_id'], $item['product_name'], $item['unit_price'], $item['unit_price']]);
+
+                // Link recommendation to batch (only if this was a recommendation)
+                if ($recId) {
+                    $linkStmt = $this->db->prepare("UPDATE product_recommendations SET batch_order_id = ? WHERE id = ?");
+                    $linkStmt->execute([$batchOrderId, $recId]);
+                }
+            }
+
+            // Call PayMongo Checkout Sessions API
+            $baseUrl = (isset($_SERVER['HTTPS']) ? 'https' : 'http') . '://' . $_SERVER['HTTP_HOST'];
+            $successUrl = $baseUrl . '/current-system/studio/marketplace/orders?payment=success&batch_order_id=' . $batchOrderId;
+            $cancelUrl = $baseUrl . '/current-system/studio/marketplace/orders?payment=cancelled';
+
+            // Dynamic payment method types based on selection
+            $pmTypeMap = [
+                'gcash' => ['gcash'],
+                'card' => ['card'],
+                'maya' => ['paymaya'],
+                'bank' => ['dob', 'brankas_bdo', 'brankas_metrobank', 'brankas_landbank'],
+            ];
+            $pmTypes = $pmTypeMap[$paymentMethod] ?? ['gcash', 'card', 'paymaya', 'dob'];
+
+            // Build full shipping address string
+            $fullAddress = implode(', ', array_filter([$shipStreet, $shipBarangay, $shipCity, $shipProvince, $shipRegion]));
+
+            $payload = [
+                'data' => [
+                    'attributes' => [
+                        'billing' => [
+                            'name' => $ownerName ?: 'Studio Owner',
+                            'email' => '',
+                            'phone' => $contactPhone ?: '',
+                            'address' => [
+                                'line1' => $shipStreet,
+                                'line2' => $shipBarangay,
+                                'city' => $shipCity,
+                                'state' => $shipProvince,
+                                'postal_code' => '',
+                                'country' => 'PH',
+                            ]
+                        ],
+                        'send_email_receipt' => false,
+                        'show_description' => true,
+                        'show_line_items' => true,
+                        'line_items' => $lineItems,
+                        'payment_method_types' => $pmTypes,
+                        'success_url' => $successUrl,
+                        'cancel_url' => $cancelUrl,
+                        'description' => 'Items: ' . (strlen($itemNames = implode(', ', array_column($items, 'product_name'))) > 150 ? substr($itemNames, 0, 147) . '...' : $itemNames) . ' from ' . $config['supplier_name'],
+                        'metadata' => [
+                            'batch_order_id' => $batchOrderId,
+                            'studio_id' => $studioId,
+                            'studio_name' => $studioName,
+                            'shipping_address' => $fullAddress,
+                            'contact_phone' => $contactPhone,
+                        ],
+                    ]
+                ]
+            ];
+
+            $ch = curl_init('https://api.paymongo.com/v1/checkout_sessions');
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => json_encode($payload),
+                CURLOPT_HTTPHEADER => [
+                    'Content-Type: application/json',
+                    'Authorization: Basic ' . base64_encode($secretKey . ':'),
+                ],
+            ]);
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+
+            $paymongoData = json_decode($response, true);
+
+            if ($httpCode !== 200 || empty($paymongoData['data']['attributes']['checkout_url'])) {
+                $this->db->rollBack();
+                $errMsg = $paymongoData['errors'][0]['detail'] ?? 'PayMongo API error.';
+                error_log("PayMongo API error ($httpCode): $response");
+                echo json_encode(['status' => 'error', 'message' => $errMsg]);
+                return;
+            }
+
+            $checkoutUrl = $paymongoData['data']['attributes']['checkout_url'];
+            $checkoutSessionId = $paymongoData['data']['id'];
+
+            // Store checkout session reference
+            $stmt = $this->db->prepare("
+                UPDATE batch_orders 
+                SET checkout_session_id = ?, checkout_url = ?, status = 'pending'
+                WHERE id = ?
+            ");
+            $stmt->execute([$checkoutSessionId, $checkoutUrl, $batchOrderId]);
+
+            $this->db->commit();
+
+            echo json_encode([
+                'status' => 'success',
+                'checkout_url' => $checkoutUrl,
+                'batch_id' => $batchOrderId,
+            ]);
+
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction())
+                $this->db->rollBack();
+            error_log("Checkout creation error: " . $e->getMessage());
+            echo json_encode(['status' => 'error', 'message' => 'Internal error: ' . $e->getMessage()]);
+        }
+    }
+
+    // ─── PayMongo Webhook Handler ─────────────────────────────────────────────
+
+    public function handleWebhook()
+    {
+        // Read raw body
+        $rawBody = file_get_contents('php://input');
+        $signature = $_SERVER['HTTP_PAYMONGO_SIGNATURE'] ?? '';
+
+        // Minimal signature verification (in production: verify HMAC with webhook secret)
+        if (empty($rawBody)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Empty payload']);
+            return;
+        }
+
+        $event = json_decode($rawBody, true);
+        if (!$event || empty($event['data']['attributes']['type'])) {
+            http_response_code(400);
+            return;
+        }
+
+        $eventType = $event['data']['attributes']['type'];
+
+        if ($eventType !== 'checkout_session.payment.paid') {
+            http_response_code(200);
+            echo json_encode(['received' => true, 'action' => 'ignored']);
+            return;
+        }
+
+        $sessionId = $event['data']['attributes']['data']['id'] ?? null;
+        $metadata = $event['data']['attributes']['data']['attributes']['metadata'] ?? [];
+        $batchOrderId = (int) ($metadata['batch_order_id'] ?? 0);
+
+        if (!$batchOrderId) {
+            http_response_code(200);
+            return;
+        }
+
+        // Get supplier keys from batch order
+        $stmt = $this->db->prepare("SELECT supplier_id FROM batch_orders WHERE id = ?");
+        $stmt->execute([$batchOrderId]);
+        $supplierId = $stmt->fetchColumn();
+        $keys = $this->getSupplierKeys($supplierId);
+        $activeSecretKey = $keys['secret_key'] ?? getenv('PAYMONGO_SECRET_KEY');
+
+
+        if (!$batchOrderId || !$sessionId) {
+            http_response_code(200);
+            echo json_encode(['received' => true, 'action' => 'skipped — no batch_order_id']);
+            return;
+        }
+
+        try {
+            // Fetch batch order
+            $stmt = $this->db->prepare("SELECT * FROM batch_orders WHERE id = ? AND checkout_session_id = ? AND status = 'pending'");
+            $stmt->execute([$batchOrderId, $sessionId]);
+            $batch = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$batch) {
+                http_response_code(200);
+                echo json_encode(['received' => true, 'action' => 'already processed or not found']);
+                return;
+            }
+
+            // Centralized processing for all payment confirmations
+            $this->processSuccessfulPayment($batch, $sessionId);
+
+            http_response_code(200);
+            echo json_encode(['received' => true, 'action' => 'processed', 'batch_id' => $batchOrderId]);
+
+        } catch (\Exception $e) {
+            error_log("Webhook processing error: " . $e->getMessage());
+            http_response_code(500);
+            echo json_encode(['error' => 'Internal error']);
+        }
+    }
+
+    // ─── Verify Batch Payment (poll fallback) ─────────────────────────────────
+
+    public function verifyBatchPayment()
+    {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE)
+            session_start();
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error']);
+            return;
+        }
+
+        $batchId = (int) ($_GET['batch_id'] ?? 0);
+        if (!$batchId) {
+            echo json_encode(['status' => 'error', 'message' => 'Missing batch_id']);
+            return;
+        }
+
+        $stmt = $this->db->prepare("SELECT status FROM batch_orders WHERE id = ?");
+        $stmt->execute([$batchId]);
+        $batch = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        echo json_encode(['status' => 'success', 'payment_status' => $batch['status'] ?? 'not_found']);
+    }
+
+    public function handleBookingWebhook()
+    {
+        $rawBody = file_get_contents('php://input');
+        $event = json_decode($rawBody, true);
+
+        if (!$event || empty($event['data']['attributes']['type'])) {
+            http_response_code(400);
+            return;
+        }
+
+        $eventType = $event['data']['attributes']['type'];
+        if ($eventType !== 'checkout_session.payment.paid') {
+            http_response_code(200);
+            return;
+        }
+
+        $sessionId = $event['data']['attributes']['data']['id'] ?? null;
+        $metadata = $event['data']['attributes']['data']['attributes']['metadata'] ?? [];
+        $bookingId = (int) ($metadata['booking_id'] ?? 0);
+        $type = $metadata['type'] ?? '';
+
+        if ($type !== 'client_booking' || !$bookingId) {
+            http_response_code(200); // Not for us
+            return;
+        }
+
+        try {
+            $this->db->beginTransaction();
+
+            // Update booking status
+            $stmt = $this->db->prepare("
+                UPDATE client_bookings 
+                SET status = 'CONFIRMED', payment_status = 'paid', updated_at = NOW() 
+                WHERE id = ? AND paymongo_session_id = ?
+            ");
+            $stmt->execute([$bookingId, $sessionId]);
+
+            if ($stmt->rowCount() > 0) {
+                // Fetch booking details for financial transaction
+                $stmt = $this->db->prepare("SELECT studio_id, reservation_fee, shoot_type FROM client_bookings WHERE id = ?");
+                $stmt->execute([$bookingId]);
+                $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                if ($booking) {
+                    // Log as Income in finance_income
+                    $stmt = $this->db->prepare("
+                        INSERT INTO finance_income (entity_id, date, client_booking_id, service_type, amount, payment_method)
+                        VALUES (?, CURDATE(), ?, ?, ?, 'PayMongo')
+                    ");
+                    $stmt->execute([
+                        $booking['studio_id'],
+                        $bookingId,
+                        $booking['shoot_type'],
+                        $booking['reservation_fee']
+                    ]);
+                }
+            }
+
+            $this->db->commit();
+            http_response_code(200);
+            echo json_encode(['received' => true, 'action' => 'confirmed']);
+
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction())
+                $this->db->rollBack();
+            error_log("Booking Webhook Error: " . $e->getMessage());
+            http_response_code(500);
+        }
+    }
+    public function syncPayment() {
+        header('Content-Type: application/json');
+        $batchId = filter_input(INPUT_POST, 'batch_order_id', FILTER_SANITIZE_NUMBER_INT);
+        if (!$batchId) {
+            echo json_encode(['status' => 'error', 'message' => 'Missing batch ID']);
+            return;
+        }
+
+        $result = $this->performSync($batchId);
+        echo json_encode($result);
+    }
+
+    public function performSync($batchId) {
+        try {
+            $stmt = $this->db->prepare("SELECT * FROM batch_orders WHERE id = ?");
+            $stmt->execute([$batchId]);
+            $batch = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$batch) return ['status' => 'error', 'message' => 'Batch not found'];
+            if ($batch['status'] === 'paid') return ['status' => 'success', 'message' => 'Already paid'];
+
+            $keys = $this->getSupplierKeys($batch['supplier_id']);
+            $activeSecretKey = $keys['secret_key'] ?? getenv('PAYMONGO_SECRET_KEY');
+
+            $ch = curl_init('https://api.paymongo.com/v1/checkout_sessions/' . $batch['checkout_session_id']);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'accept: application/json',
+                'authorization: Basic ' . base64_encode($activeSecretKey . ':'),
+            ]);
+            $response = curl_exec($ch);
+            curl_close($ch);
+
+            $data = json_decode($response, true);
+            $sessionStatus = $data['data']['attributes']['status'] ?? '';
+            $isPaid = ($sessionStatus === 'paid');
+
+            if (!$isPaid) {
+                $payments = $data['data']['attributes']['payments'] ?? [];
+                foreach ($payments as $p) {
+                    if (($p['attributes']['status'] ?? '') === 'paid') {
+                        $isPaid = true;
+                        break;
+                    }
+                }
+            }
+
+            if ($isPaid) {
+                $this->processSuccessfulPayment($batch, $batch['checkout_session_id']);
+                return ['status' => 'success', 'message' => 'Payment verified and synced'];
+            } else {
+                return ['status' => 'error', 'message' => 'Payment not yet confirmed by PayMongo.'];
+            }
+        } catch (\Exception $e) {
+            return ['status' => 'error', 'message' => $e->getMessage()];
+        }
+    }
+
+    private function processSuccessfulPayment($batch, $sessionId) {
+        $batchOrderId = $batch['id'];
+        
+        // Double check status to prevent double-fulfillment
+        $stmt = $this->db->prepare("SELECT status FROM batch_orders WHERE id = ?");
+        $stmt->execute([$batchOrderId]);
+        if ($stmt->fetchColumn() === 'paid') return;
+
+        $this->db->beginTransaction();
+        try {
+            // 1. Deduct from studio investment balance
+            $stmt = $this->db->prepare("
+                UPDATE entities SET current_investment_balance = current_investment_balance - ?
+                WHERE id = ?
+            ");
+            $stmt->execute([$batch['total_amount'], $batch['studio_id']]);
+
+            // 2. Fetch all batch items with their categories
+            $stmt = $this->db->prepare("
+                SELECT boi.*, sp.category 
+                FROM batch_order_items boi
+                JOIN supplier_products sp ON boi.product_id = sp.id
+                WHERE boi.batch_order_id = ?
+            ");
+            $stmt->execute([$batchOrderId]);
+            $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            // 3. (Removed summary CAPEX entry - now recorded individually below)
+
+            // 4. Insert each item into studio_inventory and individual CAPEX
+            foreach ($items as $item) {
+                $invStmt = $this->db->prepare("
+                    INSERT INTO studio_inventory 
+                        (studio_id, name, category, item_condition, stock_level, purchase_price_vat_inc, 
+                         purchase_date, supplier, source, marketplace_sync, marketplace_order_id, last_updated)
+                    VALUES (?, ?, ?, 'New', 1, ?, CURDATE(), 
+                            (SELECT name FROM entities WHERE id = ?),
+                            'Marketplace Purchase', 'pending', ?, NOW())
+                ");
+                $invStmt->execute([
+                    $batch['studio_id'],
+                    $item['product_name'],
+                    $item['category'],
+                    $item['unit_price'],
+                    $batch['supplier_id'],
+                    $batchOrderId
+                ]);
+                $newInventoryId = $this->db->lastInsertId();
+
+                $capexStmt = $this->db->prepare("
+                    INSERT INTO studio_capex 
+                        (entity_id, asset_name, cost, purchase_date, source, recovery_period_months, 
+                         monthly_roi_requirement, linked_from_inventory, inventory_item_id)
+                    VALUES (?, ?, ?, CURDATE(), 'Marketplace Purchase', 12, ?, 1, ?)
+                ");
+                $itemMonthlyROI = round($item['unit_price'] / 12, 2);
+                $capexStmt->execute([
+                    $batch['studio_id'],
+                    $item['product_name'],
+                    $item['unit_price'],
+                    $itemMonthlyROI,
+                    $newInventoryId
+                ]);
+
+                // 5. Deduct supplier stock
+                $stockStmt = $this->db->prepare("
+                    UPDATE supplier_products SET quantity = GREATEST(0, quantity - ?)
+                    WHERE id = ?
+                ");
+                $stockStmt->execute([$item['quantity'], $item['product_id']]);
+            }
+
+            // 6. Build shipping info
+            $shippingAddr = implode(', ', array_filter([
+                $batch['shipping_street'] ?? '',
+                $batch['shipping_barangay'] ?? '',
+                $batch['shipping_city'] ?? '',
+                $batch['shipping_province'] ?? '',
+                $batch['shipping_region'] ?? '',
+            ]));
+
+            // 7. Fulfillment tracking is now handled directly via batch_order_items
+
+            // 8. Mark recommendations as Purchased
+            $stmt = $this->db->prepare("UPDATE product_recommendations SET status = 'Purchased' WHERE batch_order_id = ?");
+            $stmt->execute([$batchOrderId]);
+
+            // 9. Mark batch as paid
+            $stmt = $this->db->prepare("UPDATE batch_orders SET status = 'paid', updated_at = NOW() WHERE id = ?");
+            $stmt->execute([$batchOrderId]);
+
+            // 10. Clear purchased items from studio cart
+            foreach ($items as $item) {
+                $stmt = $this->db->prepare("DELETE FROM studio_cart WHERE studio_id = ? AND product_id = ?");
+                $stmt->execute([$batch['studio_id'], $item['product_id']]);
+            }
+
+            $this->db->commit();
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+    private function getSupplierKeys($supplierId) {
+        if (!$supplierId) return null;
+        
+        // 1. Try supplier_configs (marketplace-specific)
+        $stmt = $this->db->prepare("
+            SELECT paymongo_secret_key, paymongo_public_key, encryption_iv 
+            FROM supplier_configs 
+            WHERE supplier_entity_id = ? AND gateway_enabled = 1
+            LIMIT 1
+        ");
+        $stmt->execute([$supplierId]);
+        $config = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($config && !empty($config['paymongo_secret_key'])) {
+            return [
+                'secret_key' => $this->decrypt($config['paymongo_secret_key'], $config['encryption_iv']),
+                'public_key' => $config['paymongo_public_key']
+            ];
+        }
+
+        // 2. Fallback to general payment_credentials
+        $stmt = $this->db->prepare("
+            SELECT COALESCE(NULLIF(pc.paymongo_secret_key, ''), pc.secret_key) as secret_key,
+                   COALESCE(NULLIF(pc.paymongo_public_key, ''), pc.public_key) as public_key
+            FROM payment_credentials pc
+            JOIN entities e ON pc.user_id = e.owner_id
+            WHERE e.id = ? AND pc.platform_name = 'PayMongo'
+            LIMIT 1
+        ");
+        $stmt->execute([$supplierId]);
+        $creds = $stmt->fetch(PDO::FETCH_ASSOC);
+        
+        if ($creds) return $creds;
+
+        // 3. Last resort: use platform default keys from environment
+        return [
+            'secret_key' => getenv('PAYMONGO_SECRET_KEY'),
+            'public_key' => getenv('PAYMONGO_PUBLIC_KEY')
+        ];
+    }
+}

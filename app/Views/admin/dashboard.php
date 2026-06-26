@@ -35,107 +35,51 @@ $supplierAppsApproved = array_filter($documents, fn($d) => $d['role_requested'] 
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Dashboard | Heartifact</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/current-system/public/css/global.css">
     <style>
-        body {
-            background-color: #0d1117;
-            color: #c9d1d9;
-            font-family: 'Inter', sans-serif;
-            margin: 0;
-            padding: 0;
-        }
-
-        .navbar {
-            background: #161b22;
-            border-bottom: 1px solid #30363d;
-            padding: 16px 40px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
         .navbar h2 {
             margin: 0;
-            color: #58a6ff;
-            font-size: 20px;
+            color: var(--accent-blue);
+            font-size: var(--font-size-xl);
         }
-
-        .container {
-            max-width: 1200px;
-            margin: 40px auto;
-            padding: 0 20px;
+        .navbar a {
+            color: var(--error);
+            text-decoration: none;
         }
-
-        .panel {
-            background-color: #161b22;
-            border: 1px solid #30363d;
-            border-radius: 12px;
-            padding: 24px;
-            margin-bottom: 30px;
-        }
-
         h3 {
-            color: #ffffff;
+            color: var(--text-primary);
             margin-top: 0;
-            margin-bottom: 20px;
-            border-bottom: 1px solid #30363d;
-            padding-bottom: 10px;
+            margin-bottom: var(--spacing-md);
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: var(--spacing-sm);
         }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 14px;
-        }
-
-        th, td {
-            text-align: left;
-            padding: 12px;
-            border-bottom: 1px solid #30363d;
-        }
-
-        th {
-            color: #8b949e;
-            font-weight: 500;
-        }
-
-        .badge {
-            padding: 4px 8px;
-            border-radius: 12px;
-            font-size: 12px;
-            font-weight: 600;
-        }
-
-        .badge-success { background: rgba(35, 134, 54, 0.1); color: #3fb950; }
-        .badge-warning { background: rgba(210, 153, 34, 0.1); color: #d29922; }
-        .badge-error { background: rgba(248, 81, 73, 0.1); color: #f85149; }
-        
         .btn-view {
-            background: #21262d;
-            border: 1px solid #30363d;
-            color: #c9d1d9;
-            padding: 6px 12px;
-            border-radius: 6px;
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border-color);
+            color: var(--text-secondary);
+            padding: 0.375rem 0.75rem;
+            border-radius: var(--radius-md);
             cursor: pointer;
-            font-size: 13px;
+            font-size: var(--font-size-sm);
         }
-
         .btn-view:hover {
-            background: #30363d;
+            background: var(--bg-glass);
         }
     </style>
 </head>
-<body>
+<body class="viewport-full">
 
-    <div class="navbar">
+    <div class="viewport-header">
         <h2>Heartifact Admin Control</h2>
-        <a href="/current-system/" style="color: #f85149; text-decoration: none;">Sign Out</a>
+        <a href="/current-system/">Sign Out</a>
     </div>
 
-    <div class="container">
+    <div class="viewport-content">
         
         <div class="panel">
             <h3>Pending Studio Owner Applications</h3>
-            <table>
+            <div class="table-container">
+            <table class="responsive">
                 <tr>
                     <th>Applicant Name</th>
                     <th>Email</th>
@@ -153,14 +97,16 @@ $supplierAppsApproved = array_filter($documents, fn($d) => $d['role_requested'] 
                 </tr>
                 <?php endforeach; ?>
                 <?php if(empty($studioAppsPending)): ?>
-                <tr><td colspan="5" style="text-align:center; color:#8b949e;">No pending applications</td></tr>
+                <tr><td colspan="5" class="text-center text-muted">No pending applications</td></tr>
                 <?php endif; ?>
             </table>
+            </div>
         </div>
 
         <div class="panel">
             <h3>Pending Supplier Applications</h3>
-            <table>
+            <div class="table-container">
+            <table class="responsive">
                 <tr>
                     <th>Applicant Name</th>
                     <th>Email</th>
@@ -178,14 +124,16 @@ $supplierAppsApproved = array_filter($documents, fn($d) => $d['role_requested'] 
                 </tr>
                 <?php endforeach; ?>
                 <?php if(empty($supplierAppsPending)): ?>
-                <tr><td colspan="5" style="text-align:center; color:#8b949e;">No pending applications</td></tr>
+                <tr><td colspan="5" class="text-center text-muted">No pending applications</td></tr>
                 <?php endif; ?>
             </table>
+            </div>
         </div>
 
         <div class="panel">
             <h3>Approved Studio Owners</h3>
-            <table>
+            <div class="table-container">
+            <table class="responsive">
                 <tr>
                     <th>Owner Name</th>
                     <th>Email</th>
@@ -203,14 +151,16 @@ $supplierAppsApproved = array_filter($documents, fn($d) => $d['role_requested'] 
                 </tr>
                 <?php endforeach; ?>
                 <?php if(empty($studioAppsApproved)): ?>
-                <tr><td colspan="5" style="text-align:center; color:#8b949e;">No approved applications</td></tr>
+                <tr><td colspan="5" class="text-center text-muted">No approved applications</td></tr>
                 <?php endif; ?>
             </table>
+            </div>
         </div>
 
         <div class="panel">
             <h3>Approved Suppliers</h3>
-            <table>
+            <div class="table-container">
+            <table class="responsive">
                 <tr>
                     <th>Supplier Name</th>
                     <th>Email</th>
@@ -228,14 +178,16 @@ $supplierAppsApproved = array_filter($documents, fn($d) => $d['role_requested'] 
                 </tr>
                 <?php endforeach; ?>
                 <?php if(empty($supplierAppsApproved)): ?>
-                <tr><td colspan="5" style="text-align:center; color:#8b949e;">No approved applications</td></tr>
+                <tr><td colspan="5" class="text-center text-muted">No approved applications</td></tr>
                 <?php endif; ?>
             </table>
+            </div>
         </div>
 
         <div class="panel">
             <h3>Registered Users Registry</h3>
-            <table>
+            <div class="table-container">
+            <table class="responsive">
                 <tr>
                     <th>User ID</th>
                     <th>Name</th>
@@ -266,6 +218,7 @@ $supplierAppsApproved = array_filter($documents, fn($d) => $d['role_requested'] 
                 </tr>
                 <?php endforeach; ?>
             </table>
+            </div>
         </div>
 
     </div>

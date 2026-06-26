@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS `client_bookings` (
     `payment_method`        VARCHAR(50) NULL,
     `paymongo_session_id`   VARCHAR(255) NULL,
     `paymongo_checkout_url` VARCHAR(1024) NULL,
-    `payment_status`        ENUM('pending','paid','failed') DEFAULT 'pending',
+    `payment_status`        VARCHAR(50) DEFAULT 'pending',
     `notes`                 TEXT NULL,
     `created_at`            TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at`            TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

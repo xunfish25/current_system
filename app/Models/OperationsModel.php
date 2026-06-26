@@ -80,7 +80,7 @@ class OperationsModel {
     }
 
     // Bookings (Unified)
-    public function addBooking($entityId, $customerId, $packageId, $scheduledDate, $notes) {
+    public function addBooking($entityId, $customerId, $packageId, $scheduledDate, $scheduledTime, $notes) {
         // Fetch user details for the interactive table structure
         $uStmt = $this->db->prepare("SELECT first_name, last_name, email, phone FROM users WHERE id = ?");
         $uStmt->execute([$customerId]);
@@ -98,17 +98,17 @@ class OperationsModel {
             INSERT INTO client_bookings 
                 (studio_id, package_id, client_user_id, client_name, client_email, client_phone, 
                  shoot_type, shoot_date, shoot_time, status, reservation_fee, payment_status, notes, created_at) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, '00:00:00', 'INQUIRY', 0.00, 'unpaid', ?, NOW())
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'INQUIRY', 0.00, 'unpaid', ?, NOW())
         ");
         return $stmt->execute([
             $entityId, $packageId, $customerId, $clientName, $email, $phone, 
-            $shootType, $scheduledDate, $notes
+            $shootType, $scheduledDate, $scheduledTime ?: '00:00:00', $notes
         ]);
     }
 
     public function getBookings($entityId) {
         $stmt = $this->db->prepare("
-            SELECT cb.*, sp.name as package_name 
+            SELECT cb.*, sp.name as package_name, sp.price as package_price
             FROM client_bookings cb
             LEFT JOIN studio_packages sp ON cb.package_id = sp.id
             WHERE cb.studio_id = ?

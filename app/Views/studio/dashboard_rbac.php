@@ -22,6 +22,9 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            position: relative;
+            z-index: 200;
+            overflow: visible;
         }
 
         .header h1 {
@@ -232,7 +235,8 @@
             <?php else: ?>
                 <div class="user-badge">Studio Owner</div>
             <?php endif; ?>
-            <div class="nav-links">
+            <div class="nav-links" style="display:flex;align-items:center;">
+                <?php $notifRole = 'studio_admin'; require __DIR__ . '/../partials/notification_bell.php'; ?>
                 <a href="/current-system/homepage">Exit to Homepage</a>
             </div>
         </div>

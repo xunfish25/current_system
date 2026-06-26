@@ -158,8 +158,9 @@ class PayMongoController
     public function checkoutSessionInfo()
     {
         header('Content-Type: application/json');
-        if (session_status() === PHP_SESSION_NONE)
-            session_start();
+        // Session already started in index.php
+        error_log("checkoutSessionInfo - Session data: " . json_encode($_SESSION));
+        error_log("checkoutSessionInfo - user_id set: " . (isset($_SESSION['user_id']) ? 'yes' : 'no'));
         if (!isset($_SESSION['user_id'])) {
             echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
             return;
@@ -167,27 +168,26 @@ class PayMongoController
 
         $userId = (int) $_SESSION['user_id'];
 
+        // Get user info directly - works for both studio owners and regular clients
         $stmt = $this->db->prepare("
-            SELECT e.name as studio_name,
-                   COALESCE(NULLIF(TRIM(u.name),''), CONCAT(TRIM(u.first_name),' ',TRIM(u.last_name))) as owner_name,
-                   u.email
-            FROM entities e
-            JOIN users u ON e.owner_id = u.id
-            WHERE e.owner_id = ? AND e.type = 'Studio'
+            SELECT
+                CONCAT(TRIM(u.first_name),' ',TRIM(u.last_name)) as name,
+                u.email
+            FROM users u
+            WHERE u.id = ?
             LIMIT 1
         ");
         $stmt->execute([$userId]);
         $info = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$info) {
-            echo json_encode(['status' => 'error', 'message' => 'Studio not found']);
+            echo json_encode(['status' => 'error', 'message' => 'User not found']);
             return;
         }
 
         echo json_encode([
             'status' => 'success',
-            'studio_name' => $info['studio_name'],
-            'owner_name' => $info['owner_name'],
+            'name' => $info['name'],
             'email' => $info['email'],
         ]);
     }
@@ -634,52 +634,674 @@ class PayMongoController
         $bookingId = (int) ($metadata['booking_id'] ?? 0);
         $type = $metadata['type'] ?? '';
 
-        if ($type !== 'client_booking' || !$bookingId) {
+        if (($type !== 'client_booking' && $type !== 'client_booking_balance') || !$bookingId) {
             http_response_code(200); // Not for us
             return;
         }
 
         try {
-            $this->db->beginTransaction();
+            $result = $this->processSuccessfulBookingUpdate($bookingId, $type, $sessionId);
+            http_response_code(200);
+            echo json_encode(['received' => true, 'action' => $result['action'] ?? 'confirmed']);
+        } catch (\Exception $e) {
+            error_log("Booking Webhook Error: " . $e->getMessage());
+            http_response_code(500);
+        }
+    }
 
-            // Update booking status
-            $stmt = $this->db->prepare("
-                UPDATE client_bookings 
-                SET status = 'CONFIRMED', payment_status = 'paid', updated_at = NOW() 
-                WHERE id = ? AND paymongo_session_id = ?
+    private function getTotalPackagePrice(array $booking): float
+    {
+        $stmtPkg = $this->db->prepare("SELECT price FROM studio_packages WHERE id = ?");
+        $stmtPkg->execute([$booking['package_id']]);
+        $packagePrice = (float) $stmtPkg->fetchColumn();
+
+        foreach ($this->parseSelectedAddons($booking['notes'] ?? '') as $addon) {
+            $packagePrice += (float) ($addon['price'] ?? 0);
+        }
+
+        return $packagePrice;
+    }
+
+    private function bookingIncomeExists(int $bookingId, float $amount, string $paymentMethod = null): bool
+    {
+        $sql = "SELECT id FROM finance_income WHERE client_booking_id = ? AND amount = ?";
+        $params = [(string) $bookingId, $amount];
+        if ($paymentMethod !== null) {
+            $sql .= " AND payment_method = ?";
+            $params[] = $paymentMethod;
+        }
+        $sql .= " LIMIT 1";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return (bool) $stmt->fetchColumn();
+    }
+
+    private function resolveInitialPaymentStatus(array $booking, float $totalPackagePrice): array
+    {
+        $paymentType = $booking['payment_type'] ?? 'downpayment';
+        $amountPaid = (float) ($booking['reservation_fee'] ?? 0);
+
+        if ($totalPackagePrice > 0 && $amountPaid >= $totalPackagePrice) {
+            return ['Full Payment', 'COMPLETED'];
+        }
+        if ($paymentType === 'partial') {
+            return ['Partial Payment', 'CONFIRMED'];
+        }
+        if ($paymentType === 'full') {
+            return ['Full Payment', 'COMPLETED'];
+        }
+        return ['Downpayment', 'CONFIRMED'];
+    }
+
+    /**
+     * Backfill finance_income + receipt for bookings already confirmed but missing ledger rows.
+     */
+    public function ensureBookingFinancialRecords(int $bookingId): array
+    {
+        $stmt = $this->db->prepare("SELECT * FROM client_bookings WHERE id = ?");
+        $stmt->execute([$bookingId]);
+        $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$booking) {
+            return ['status' => 'error', 'message' => 'Booking not found'];
+        }
+
+        $bookingStatus = strtoupper($booking['status'] ?? '');
+        $isPaidBooking = in_array($bookingStatus, ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED'], true)
+            && (float) ($booking['reservation_fee'] ?? 0) > 0;
+
+        if (!$isPaidBooking) {
+            return ['status' => 'skipped', 'message' => 'Booking not in a paid state'];
+        }
+
+        $totalPackagePrice = $this->getTotalPackagePrice($booking);
+        [$paymentStatus, $status] = $this->resolveInitialPaymentStatus($booking, $totalPackagePrice);
+        $amountPaid = (float) $booking['reservation_fee'];
+
+        if (!in_array($booking['payment_status'], ['Downpayment', 'Partial Payment', 'Full Payment'], true)) {
+            $this->db->prepare("
+                UPDATE client_bookings
+                SET payment_status = ?, status = ?, updated_at = NOW()
+                WHERE id = ?
+            ")->execute([$paymentStatus, $status, $bookingId]);
+            $booking['payment_status'] = $paymentStatus;
+            $booking['status'] = $status;
+        }
+
+        $stmtSum = $this->db->prepare("SELECT COALESCE(SUM(amount), 0) FROM finance_income WHERE client_booking_id = ?");
+        $stmtSum->execute([(string) $bookingId]);
+        $alreadyRecorded = (float) $stmtSum->fetchColumn();
+        $actions = [];
+
+        if ($alreadyRecorded < $amountPaid) {
+            $missingAmount = round($amountPaid - $alreadyRecorded, 2);
+            if ($missingAmount > 0 && !$this->bookingIncomeExists($bookingId, $missingAmount)) {
+                $stmtInc = $this->db->prepare("
+                    INSERT INTO finance_income (entity_id, date, client_booking_id, service_type, amount, payment_method)
+                    VALUES (?, CURDATE(), ?, ?, ?, 'PayMongo')
+                ");
+                $stmtInc->execute([
+                    $booking['studio_id'],
+                    (string) $bookingId,
+                    $booking['shoot_type'],
+                    $missingAmount
+                ]);
+                $incomeId = (int) $this->db->lastInsertId();
+                $actions[] = 'income_inserted';
+
+                $receiptUrl = $this->generateAndSaveReceipt($bookingId, 'client_booking', $missingAmount);
+                if ($receiptUrl && $incomeId) {
+                    $this->db->prepare("UPDATE finance_income SET receipt_url = ? WHERE id = ?")
+                        ->execute([$receiptUrl, $incomeId]);
+                    $actions[] = 'receipt_generated';
+                }
+            }
+        } elseif ($alreadyRecorded === 0.0 && !$this->bookingIncomeExists($bookingId, $amountPaid, 'PayMongo')) {
+            $stmtInc = $this->db->prepare("
+                INSERT INTO finance_income (entity_id, date, client_booking_id, service_type, amount, payment_method)
+                VALUES (?, CURDATE(), ?, ?, ?, 'PayMongo')
             ");
-            $stmt->execute([$bookingId, $sessionId]);
+            $stmtInc->execute([
+                $booking['studio_id'],
+                (string) $bookingId,
+                $booking['shoot_type'],
+                $amountPaid
+            ]);
+            $incomeId = (int) $this->db->lastInsertId();
+            $actions[] = 'income_inserted';
 
-            if ($stmt->rowCount() > 0) {
-                // Fetch booking details for financial transaction
-                $stmt = $this->db->prepare("SELECT studio_id, reservation_fee, shoot_type FROM client_bookings WHERE id = ?");
-                $stmt->execute([$bookingId]);
-                $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+            $receiptUrl = $this->generateAndSaveReceipt($bookingId, 'client_booking', $amountPaid);
+            if ($receiptUrl && $incomeId) {
+                $this->db->prepare("UPDATE finance_income SET receipt_url = ? WHERE id = ?")
+                    ->execute([$receiptUrl, $incomeId]);
+                $actions[] = 'receipt_generated';
+            }
+        } elseif (empty($booking['receipt_url'])) {
+            $receiptUrl = $this->generateAndSaveReceipt($bookingId, 'client_booking', $amountPaid);
+            if ($receiptUrl) {
+                $this->db->prepare("
+                    UPDATE finance_income SET receipt_url = ?
+                    WHERE client_booking_id = ? AND payment_method = 'PayMongo'
+                    ORDER BY id DESC LIMIT 1
+                ");
+                $upd = $this->db->prepare("
+                    UPDATE finance_income SET receipt_url = ?
+                    WHERE id = (
+                        SELECT id FROM (
+                            SELECT id FROM finance_income
+                            WHERE client_booking_id = ? AND payment_method = 'PayMongo'
+                            ORDER BY id DESC LIMIT 1
+                        ) t
+                    )
+                ");
+                $upd->execute([$receiptUrl, (string) $bookingId]);
+                $actions[] = 'receipt_backfilled';
+            }
+        }
 
-                if ($booking) {
-                    // Log as Income in finance_income
+        return ['status' => 'success', 'actions' => $actions];
+    }
+
+    /**
+     * Sync a single booking against PayMongo (used on page load + verify endpoint).
+     */
+    public function syncBookingPaymentRecord(int $bookingId): array
+    {
+        $stmt = $this->db->prepare("SELECT * FROM client_bookings WHERE id = ?");
+        $stmt->execute([$bookingId]);
+        $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$booking) {
+            return ['status' => 'error', 'message' => 'Booking not found'];
+        }
+
+        if ($booking['payment_status'] === 'Full Payment') {
+            $this->ensureBookingFinancialRecords($bookingId);
+            return ['status' => 'success', 'action' => 'already_paid'];
+        }
+
+        if (in_array($booking['payment_status'], ['Downpayment', 'Partial Payment'], true)) {
+            $stmtSum = $this->db->prepare("SELECT COALESCE(SUM(amount), 0) FROM finance_income WHERE client_booking_id = ? AND payment_method = 'PayMongo'");
+            $stmtSum->execute([(string) $bookingId]);
+            if ((float) $stmtSum->fetchColumn() >= (float) $booking['reservation_fee']) {
+                return ['status' => 'success', 'action' => 'already_synced'];
+            }
+        }
+
+        $sessionId = $booking['paymongo_session_id'] ?? '';
+        if (!$sessionId) {
+            return $this->ensureBookingFinancialRecords($bookingId);
+        }
+
+        $stmtCred = $this->db->prepare("
+            SELECT secret_key FROM payment_credentials
+            WHERE user_id = (SELECT owner_id FROM entities WHERE id = ?)
+            AND platform_name = 'PayMongo' LIMIT 1
+        ");
+        $stmtCred->execute([$booking['studio_id']]);
+        $secretKey = $stmtCred->fetchColumn();
+        if (!$secretKey) {
+            return ['status' => 'error', 'message' => 'PayMongo not configured for studio'];
+        }
+
+        $ch = curl_init('https://api.paymongo.com/v1/checkout_sessions/' . $sessionId);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => [
+                'accept: application/json',
+                'authorization: Basic ' . base64_encode($secretKey . ':'),
+            ],
+            CURLOPT_SSL_VERIFYPEER => false,
+        ]);
+        $response = curl_exec($ch);
+        curl_close($ch);
+
+        $data = json_decode($response, true);
+        $sessionStatus = $data['data']['attributes']['status'] ?? '';
+        $isPaid = ($sessionStatus === 'paid');
+        if (!$isPaid) {
+            $payments = $data['data']['attributes']['payments'] ?? [];
+            foreach ($payments as $p) {
+                if (($p['attributes']['status'] ?? '') === 'paid') {
+                    $isPaid = true;
+                    break;
+                }
+            }
+        }
+
+        if (!$isPaid) {
+            return ['status' => 'pending', 'message' => 'Payment not yet confirmed'];
+        }
+
+        $metadata = $data['data']['attributes']['metadata'] ?? [];
+        $type = $metadata['type'] ?? '';
+        if ($type === '') {
+            $type = in_array($booking['payment_status'], ['Downpayment', 'Partial Payment'], true)
+                ? 'client_booking_balance'
+                : 'client_booking';
+        }
+
+        return $this->processSuccessfulBookingUpdate($bookingId, $type, $sessionId);
+    }
+
+    public function syncUserPendingBookings(int $userId): void
+    {
+        $stmt = $this->db->prepare("
+            SELECT id FROM client_bookings
+            WHERE client_user_id = ?
+              AND paymongo_session_id IS NOT NULL
+              AND paymongo_session_id != ''
+              AND payment_status NOT IN ('Full Payment')
+              AND status IN ('INQUIRY', 'CONFIRMED', 'IN_PROGRESS')
+        ");
+        $stmt->execute([$userId]);
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $bookingId) {
+            try {
+                $this->syncBookingPaymentRecord((int) $bookingId);
+            } catch (\Throwable $e) {
+                error_log("syncUserPendingBookings booking {$bookingId}: " . $e->getMessage());
+            }
+        }
+
+        $stmtPaid = $this->db->prepare("
+            SELECT id FROM client_bookings
+            WHERE client_user_id = ?
+              AND status IN ('CONFIRMED', 'IN_PROGRESS', 'COMPLETED')
+              AND reservation_fee > 0
+        ");
+        $stmtPaid->execute([$userId]);
+        foreach ($stmtPaid->fetchAll(PDO::FETCH_COLUMN) as $bookingId) {
+            try {
+                $this->ensureBookingFinancialRecords((int) $bookingId);
+            } catch (\Throwable $e) {
+                error_log("ensureBookingFinancialRecords booking {$bookingId}: " . $e->getMessage());
+            }
+        }
+    }
+
+    private function processSuccessfulBookingUpdate($bookingId, $type, $sessionId)
+    {
+        // Check if transaction is already in progress, else start one
+        $ownTransaction = !$this->db->inTransaction();
+        if ($ownTransaction) {
+            $this->db->beginTransaction();
+        }
+
+        try {
+            // Fetch booking details
+            $stmt = $this->db->prepare("SELECT * FROM client_bookings WHERE id = ?");
+            $stmt->execute([$bookingId]);
+            $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$booking) {
+                if ($ownTransaction) {
+                    $this->db->commit();
+                }
+                return ['status' => 'error', 'message' => 'booking_not_found', 'action' => 'booking_not_found'];
+            }
+
+            // Determine if this is a balance payment
+            if ($type === 'client_booking_balance') {
+                if ($booking['payment_status'] === 'Full Payment') {
+                    $this->ensureBookingFinancialRecords($bookingId);
+                    if ($ownTransaction) {
+                        $this->db->commit();
+                    }
+                    return ['status' => 'success', 'action' => 'already_paid'];
+                }
+
+                $totalPackagePrice = $this->getTotalPackagePrice($booking);
+                $balanceAmount = max(0, $totalPackagePrice - (float) $booking['reservation_fee']);
+
+                if ($balanceAmount <= 0) {
                     $stmt = $this->db->prepare("
-                        INSERT INTO finance_income (entity_id, date, client_booking_id, service_type, amount, payment_method)
-                        VALUES (?, CURDATE(), ?, ?, ?, 'PayMongo')
+                        UPDATE client_bookings 
+                        SET status = 'COMPLETED', payment_status = 'Full Payment', updated_at = NOW() 
+                        WHERE id = ?
                     ");
-                    $stmt->execute([
-                        $booking['studio_id'],
-                        $bookingId,
-                        $booking['shoot_type'],
-                        $booking['reservation_fee']
-                    ]);
+                    $stmt->execute([$bookingId]);
+                } else {
+                    $stmt = $this->db->prepare("
+                        UPDATE client_bookings 
+                        SET status = 'COMPLETED', payment_status = 'Full Payment', reservation_fee = reservation_fee + ?, updated_at = NOW() 
+                        WHERE id = ?
+                    ");
+                    $stmt->execute([$balanceAmount, $bookingId]);
+
+                    if (!$this->bookingIncomeExists($bookingId, $balanceAmount, 'PayMongo')) {
+                        $stmtInc = $this->db->prepare("
+                            INSERT INTO finance_income (entity_id, date, client_booking_id, service_type, amount, payment_method)
+                            VALUES (?, CURDATE(), ?, ?, ?, 'PayMongo')
+                        ");
+                        $stmtInc->execute([
+                            $booking['studio_id'],
+                            (string) $bookingId,
+                            $booking['shoot_type'] . ' - Balance Payment',
+                            $balanceAmount
+                        ]);
+                        $incomeId = $this->db->lastInsertId();
+
+                        $receiptUrl = $this->generateAndSaveReceipt($bookingId, $type, $balanceAmount);
+                        if ($receiptUrl && $incomeId) {
+                            $stmtUpdateInc = $this->db->prepare("UPDATE finance_income SET receipt_url = ? WHERE id = ?");
+                            $stmtUpdateInc->execute([$receiptUrl, $incomeId]);
+                        }
+
+                        require_once __DIR__ . '/../Models/SessionReminderModel.php';
+                        $reminder = new \App\Models\SessionReminderModel($this->db);
+                        $reminder->notifyPaymentSuccess($bookingId, $balanceAmount, true);
+                        $reminder->notifyStudioPaymentReceived($bookingId, $balanceAmount, true);
+                    }
+                }
+            } else {
+                $totalPackagePrice = $this->getTotalPackagePrice($booking);
+                [$paymentStatus, $status] = $this->resolveInitialPaymentStatus($booking, $totalPackagePrice);
+                $amountPaid = (float) $booking['reservation_fee'];
+
+                if ($booking['payment_status'] === 'pending' || !in_array($booking['payment_status'], ['Downpayment', 'Partial Payment', 'Full Payment'], true)) {
+                    $stmt = $this->db->prepare("
+                        UPDATE client_bookings 
+                        SET status = ?, payment_status = ?, updated_at = NOW() 
+                        WHERE id = ?
+                    ");
+                    $stmt->execute([$status, $paymentStatus, $bookingId]);
+                    if (in_array($status, ['CONFIRMED', 'IN_PROGRESS'], true)) {
+                        require_once __DIR__ . '/../Models/SessionReminderModel.php';
+                        (new \App\Models\SessionReminderModel($this->db))->applyLateBookingGuard((int) $bookingId);
+                    }
+                }
+
+                $stmtSum = $this->db->prepare("SELECT COALESCE(SUM(amount), 0) FROM finance_income WHERE client_booking_id = ?");
+                $stmtSum->execute([(string) $bookingId]);
+                $alreadyRecorded = (float) $stmtSum->fetchColumn();
+
+                if ($alreadyRecorded < $amountPaid && !$this->bookingIncomeExists($bookingId, $amountPaid, 'PayMongo')) {
+                    $insertAmount = round($amountPaid - $alreadyRecorded, 2);
+                    if ($insertAmount > 0) {
+                        $stmtInc = $this->db->prepare("
+                            INSERT INTO finance_income (entity_id, date, client_booking_id, service_type, amount, payment_method)
+                            VALUES (?, CURDATE(), ?, ?, ?, 'PayMongo')
+                        ");
+                        $stmtInc->execute([
+                            $booking['studio_id'],
+                            (string) $bookingId,
+                            $booking['shoot_type'],
+                            $insertAmount
+                        ]);
+                        $incomeId = $this->db->lastInsertId();
+
+                        $receiptUrl = $this->generateAndSaveReceipt($bookingId, $type, $insertAmount);
+                        if ($receiptUrl && $incomeId) {
+                            $stmtUpdateInc = $this->db->prepare("UPDATE finance_income SET receipt_url = ? WHERE id = ?");
+                            $stmtUpdateInc->execute([$receiptUrl, $incomeId]);
+                        }
+                    }
+                } elseif (empty($booking['receipt_url'])) {
+                    $this->generateAndSaveReceipt($bookingId, $type, $amountPaid);
+                }
+
+                require_once __DIR__ . '/../Models/SessionReminderModel.php';
+                $reminder = new \App\Models\SessionReminderModel($this->db);
+                $reminder->notifyBookingConfirmed($bookingId);
+                $reminder->notifyPaymentSuccess($bookingId, $amountPaid, false);
+                $reminder->notifyStudioPaymentReceived($bookingId, $amountPaid, false);
+            }
+
+            if ($ownTransaction) {
+                $this->db->commit();
+            }
+            return ['status' => 'success', 'action' => 'confirmed'];
+
+        } catch (\Exception $e) {
+            if ($ownTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    public function verifyBookingPayment()
+    {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
+            return;
+        }
+
+        $bookingId = (int) ($_POST['booking_id'] ?? 0);
+        if (!$bookingId) {
+            echo json_encode(['status' => 'error', 'message' => 'Missing booking ID.']);
+            return;
+        }
+
+        try {
+            // Fetch booking details
+            $stmt = $this->db->prepare("SELECT * FROM client_bookings WHERE id = ?");
+            $stmt->execute([$bookingId]);
+            $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$booking) {
+                echo json_encode(['status' => 'error', 'message' => 'Booking not found.']);
+                return;
+            }
+
+            // Ensure booking belongs to user
+            if ((int)$booking['client_user_id'] !== (int)$_SESSION['user_id']) {
+                echo json_encode(['status' => 'error', 'message' => 'Unauthorized access to this booking.']);
+                return;
+            }
+
+            // If already fully paid, return success directly
+            if ($booking['payment_status'] === 'Full Payment') {
+                echo json_encode(['status' => 'success', 'message' => 'Payment verified successfully.']);
+                return;
+            }
+
+            // Get checkout session ID
+            $sessionId = $booking['paymongo_session_id'];
+            if (!$sessionId) {
+                echo json_encode(['status' => 'error', 'message' => 'No payment session associated with this booking.']);
+                return;
+            }
+
+            $studioId = $booking['studio_id'];
+
+            // Get studio's PayMongo keys
+            $stmtCred = $this->db->prepare("
+                SELECT secret_key, public_key FROM payment_credentials 
+                WHERE user_id = (SELECT owner_id FROM entities WHERE id = ?) 
+                AND platform_name = 'PayMongo' LIMIT 1
+            ");
+            $stmtCred->execute([$studioId]);
+            $creds = $stmtCred->fetch(PDO::FETCH_ASSOC);
+
+            if (!$creds || empty($creds['secret_key'])) {
+                echo json_encode(['status' => 'error', 'message' => 'Studio has not configured PayMongo payments yet.']);
+                return;
+            }
+
+            $secretKey = $creds['secret_key'];
+
+            // Query PayMongo Checkout Session
+            $ch = curl_init('https://api.paymongo.com/v1/checkout_sessions/' . $sessionId);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'accept: application/json',
+                'authorization: Basic ' . base64_encode($secretKey . ':'),
+            ]);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            $response = curl_exec($ch);
+            curl_close($ch);
+
+            $data = json_decode($response, true);
+            $sessionStatus = $data['data']['attributes']['status'] ?? '';
+            $isPaid = ($sessionStatus === 'paid');
+
+            // Fallback: check if payments array has a successful payment
+            if (!$isPaid) {
+                $payments = $data['data']['attributes']['payments'] ?? [];
+                foreach ($payments as $p) {
+                    if (($p['attributes']['status'] ?? '') === 'paid') {
+                        $isPaid = true;
+                        break;
+                    }
                 }
             }
 
-            $this->db->commit();
-            http_response_code(200);
-            echo json_encode(['received' => true, 'action' => 'confirmed']);
+            if ($isPaid) {
+                $metadata = $data['data']['attributes']['metadata'] ?? [];
+                $type = $metadata['type'] ?? '';
+                if (empty($type)) {
+                    $type = in_array($booking['payment_status'], ['Downpayment', 'Partial Payment'], true)
+                        ? 'client_booking_balance'
+                        : 'client_booking';
+                }
 
-        } catch (\Exception $e) {
-            if ($this->db->inTransaction())
-                $this->db->rollBack();
-            error_log("Booking Webhook Error: " . $e->getMessage());
-            http_response_code(500);
+                $result = $this->processSuccessfulBookingUpdate($bookingId, $type, $sessionId);
+                echo json_encode(['status' => 'success', 'message' => 'Payment verified and status updated successfully.', 'action' => $result['action'] ?? 'confirmed']);
+            } else {
+                echo json_encode(['status' => 'error', 'message' => 'Payment not yet confirmed by PayMongo. Status: ' . $sessionStatus]);
+            }
+
+        } catch (\Throwable $e) {
+            error_log("Booking Verification Error: " . $e->getMessage());
+            echo json_encode(['status' => 'error', 'message' => 'Server error: ' . $e->getMessage()]);
+        }
+    }
+
+    public function createBalanceCheckout()
+    {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE)
+            session_start();
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
+            return;
+        }
+
+        $userId = $_SESSION['user_id'];
+        $bookingId = (int) ($_POST['booking_id'] ?? 0);
+
+        if (!$bookingId) {
+            echo json_encode(['status' => 'error', 'message' => 'Missing booking ID.']);
+            return;
+        }
+
+        try {
+            // Fetch booking details
+            $stmt = $this->db->prepare("SELECT * FROM client_bookings WHERE id = ?");
+            $stmt->execute([$bookingId]);
+            $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$booking) {
+                echo json_encode(['status' => 'error', 'message' => 'Booking not found.']);
+                return;
+            }
+
+            // Ensure booking belongs to user
+            if ((int)$booking['client_user_id'] !== (int)$userId) {
+                echo json_encode(['status' => 'error', 'message' => 'Unauthorized access to this booking.']);
+                return;
+            }
+
+            // Get the total package price (base + add-ons)
+            $totalPackagePrice = $this->getTotalPackagePrice($booking);
+            $balanceAmount = max(0, $totalPackagePrice - (float) $booking['reservation_fee']);
+
+            if ($balanceAmount <= 0) {
+                echo json_encode(['status' => 'error', 'message' => 'Booking is already fully paid.']);
+                return;
+            }
+
+            $studioId = $booking['studio_id'];
+
+            // Get studio's PayMongo keys
+            $stmtCred = $this->db->prepare("
+                SELECT secret_key, public_key FROM payment_credentials 
+                WHERE user_id = (SELECT owner_id FROM entities WHERE id = ?) 
+                AND platform_name = 'PayMongo' LIMIT 1
+            ");
+            $stmtCred->execute([$studioId]);
+            $creds = $stmtCred->fetch(PDO::FETCH_ASSOC);
+
+            if (!$creds || empty($creds['secret_key'])) {
+                echo json_encode(['status' => 'error', 'message' => 'Studio has not configured PayMongo payments yet.']);
+                return;
+            }
+
+            $secretKey = $creds['secret_key'];
+            $paymentMethod = trim($_POST['payment_method'] ?? 'gcash');
+
+            // Map client payment method choice to PayMongo payment_method_types
+            $pmTypeMap = [
+                'gcash'  => ['gcash'],
+                'maya'   => ['paymaya'],
+                'card'   => ['card'],
+                'bank'   => ['dob', 'brankas_bdo', 'brankas_metrobank', 'brankas_landbank'],
+            ];
+            $pmTypes = $pmTypeMap[$paymentMethod] ?? ['gcash', 'card', 'paymaya'];
+
+            $baseUrl = (isset($_SERVER['HTTPS']) ? 'https' : 'http') . '://' . $_SERVER['HTTP_HOST'];
+            $payload = [
+                'data' => [
+                    'attributes' => [
+                        'send_email_receipt' => true,
+                        'show_description' => true,
+                        'show_line_items' => true,
+                        'description' => 'Remaining Balance Payment for ' . $booking['shoot_type'],
+                        'line_items' => [
+                            [
+                                'currency' => 'PHP',
+                                'amount' => (int)($balanceAmount * 100), // convert to cents
+                                'name' => 'Remaining Balance',
+                                'quantity' => 1,
+                                'description' => 'Remaining outstanding balance payment for booking'
+                            ]
+                        ],
+                        'payment_method_types' => $pmTypes,
+                        'success_url' => $baseUrl . "/current-system/bookings?status=success&booking_id=" . $bookingId,
+                        'cancel_url' => $baseUrl . "/current-system/bookings?status=cancelled",
+                        'metadata' => [
+                            'booking_id' => (string)$bookingId,
+                            'studio_id' => (string)$studioId,
+                            'type' => 'client_booking_balance'
+                        ]
+                    ]
+                ]
+            ];
+
+            $ch = curl_init();
+            curl_setopt($ch, CURLOPT_URL, "https://api.paymongo.com/v1/checkout_sessions");
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
+            curl_setopt($ch, CURLOPT_HTTPHEADER, [
+                'Content-Type: application/json',
+                'Authorization: Basic ' . base64_encode($secretKey . ':')
+            ]);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            $response = curl_exec($ch);
+            curl_close($ch);
+
+            $resData = json_decode($response, true);
+            if (isset($resData['data']['attributes']['checkout_url'])) {
+                $checkoutUrl = $resData['data']['attributes']['checkout_url'];
+                $sessionId = $resData['data']['id'];
+
+                // Update booking with session ID and checkout URL
+                $updateStmt = $this->db->prepare("UPDATE client_bookings SET paymongo_session_id = ?, paymongo_checkout_url = ? WHERE id = ?");
+                $updateStmt->execute([$sessionId, $checkoutUrl, $bookingId]);
+
+                echo json_encode(['status' => 'success', 'checkout_url' => $checkoutUrl]);
+            } else {
+                error_log("PayMongo Balance Session Error: " . $response);
+                echo json_encode(['status' => 'error', 'message' => 'Failed to create payment session. Please try again.']);
+            }
+
+        } catch (\Throwable $e) {
+            error_log("Balance Payment Create Error: " . $e->getMessage());
+            echo json_encode(['status' => 'error', 'message' => 'Server error: ' . $e->getMessage()]);
         }
     }
     public function syncPayment() {
@@ -882,5 +1504,355 @@ class PayMongoController
             'secret_key' => getenv('PAYMONGO_SECRET_KEY'),
             'public_key' => getenv('PAYMONGO_PUBLIC_KEY')
         ];
+    }
+
+    private function parseSelectedAddons($notes)
+    {
+        $addons = [];
+        if (empty($notes)) return $addons;
+        if (strpos($notes, '[Selected Add-ons]:') === false) return $addons;
+        
+        $parts = explode('[Selected Add-ons]:', $notes);
+        if (count($parts) < 2) return $addons;
+        
+        $addonsSection = $parts[1];
+        $lines = explode("\n", $addonsSection);
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if (empty($line)) continue;
+            if (strpos($line, '-') === 0) {
+                $addonText = trim(substr($line, 1));
+                if (preg_match('/^(.*?)\s*\(\+₱([\d,\.]+)\)$/u', $addonText, $matches)) {
+                    $desc = trim($matches[1]);
+                    $price = (float)str_replace(',', '', $matches[2]);
+                    $addons[] = ['desc' => $desc, 'price' => $price];
+                } else {
+                    $addons[] = ['desc' => $addonText, 'price' => 0.00];
+                }
+            } else {
+                break;
+            }
+        }
+        return $addons;
+    }
+
+    private function generateAndSaveReceipt($bookingId, $type, $amountPaid)
+    {
+        try {
+            // Fetch booking details
+            $stmt = $this->db->prepare("
+                SELECT cb.*, e.name as studio_name, sp.name as package_name, sp.price as package_price
+                FROM client_bookings cb
+                JOIN entities e ON cb.studio_id = e.id
+                LEFT JOIN studio_packages sp ON cb.package_id = sp.id
+                WHERE cb.id = ?
+            ");
+            $stmt->execute([$bookingId]);
+            $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$booking) {
+                return null;
+            }
+
+            $studioName = htmlspecialchars($booking['studio_name']);
+            $clientName = htmlspecialchars($booking['client_name']);
+            $packageName = htmlspecialchars($booking['package_name'] ?: 'Custom Package');
+            $packagePrice = (float)($booking['package_price'] ?: 0);
+            
+            // Format dates
+            $date = date('Y-m-d H:i:s');
+            $shootDateDisplay = date('F d, Y', strtotime($booking['shoot_date']));
+            $shootTimeDisplay = date('g:i A', strtotime($booking['shoot_time']));
+            $venueDisplay = htmlspecialchars($booking['venue'] ?: 'Studio / Specified Venue');
+
+            // Parse selected addons
+            $addons = $this->parseSelectedAddons($booking['notes'] ?? '');
+
+            // Build addons HTML and sum total package price
+            $addonsHtml = '';
+            $totalPackagePrice = $packagePrice;
+            foreach ($addons as $addon) {
+                $addonDesc = htmlspecialchars($addon['desc']);
+                $addonPriceFormatted = number_format($addon['price'], 2);
+                $totalPackagePrice += $addon['price'];
+                $addonsHtml .= '<div class="breakdown-row"><span>+ ' . $addonDesc . '</span><span>₱' . $addonPriceFormatted . '</span></div>';
+            }
+
+            // Formatting prices
+            $packagePriceFormatted = number_format($packagePrice, 2);
+            $totalPackagePriceFormatted = number_format($totalPackagePrice, 2);
+            $amountPaidFormatted = number_format($amountPaid, 2);
+
+            // Determine labels and remaining balance
+            $paymentTypeLabel = '';
+            $balanceHtml = '';
+            $receiptNo = 'RCPT-' . str_pad($bookingId, 6, '0', STR_PAD_LEFT);
+
+            if ($type === 'client_booking_balance') {
+                $paymentTypeLabel = 'Remaining Balance Payment';
+                $receiptNo .= '-B';
+                $balanceHtml = '<span class="paid-in-full"><svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24" style="display:inline-block; vertical-align:middle; margin-right:4px;"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>PAID IN FULL</span>';
+            } else {
+                $bookingPaymentType = $booking['payment_type'] ?? 'downpayment';
+                if ($bookingPaymentType === 'full') {
+                    $paymentTypeLabel = 'Full Payment';
+                    $receiptNo .= '-F';
+                    $balanceHtml = '<span class="paid-in-full"><svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24" style="display:inline-block; vertical-align:middle; margin-right:4px;"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>PAID IN FULL</span>';
+                } else {
+                    $paymentTypeLabel = 'Downpayment / Reservation Fee';
+                    $receiptNo .= '-D';
+                    $remainingBalance = $totalPackagePrice - $amountPaid;
+                    $remainingBalanceFormatted = number_format($remainingBalance, 2);
+                    $balanceHtml = '<span>Balance: ₱' . $remainingBalanceFormatted . '</span>';
+                }
+            }
+
+            // Build full HTML content
+            $content = <<<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Receipt - $receiptNo</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #10b981;
+            --primary-dark: #059669;
+            --bg: #050505;
+            --surface: #111111;
+            --border: rgba(255, 255, 255, 0.1);
+            --text: #ffffff;
+            --text-muted: #9ca3af;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { 
+            background: var(--bg); 
+            color: var(--text); 
+            font-family: 'Inter', sans-serif; 
+            display: flex; 
+            justify-content: center; 
+            align-items: center; 
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .receipt-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 24px;
+            width: 100%;
+            max-width: 500px;
+            padding: 40px;
+            position: relative;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+            overflow: hidden;
+        }
+        .receipt-card::before {
+            content: '';
+            position: absolute;
+            top: 0; left: 0; right: 0; height: 6px;
+            background: linear-gradient(to right, var(--primary), var(--primary-dark));
+        }
+        .header { text-align: center; margin-bottom: 30px; }
+        .studio-name { font-size: 24px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 8px; }
+        .receipt-label { 
+            display: inline-block;
+            background: rgba(16, 185, 129, 0.1);
+            color: var(--primary);
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .meta-info { 
+            display: flex; 
+            justify-content: space-between; 
+            margin-bottom: 25px; 
+            padding: 15px 0;
+            border-top: 1px dashed var(--border);
+            border-bottom: 1px dashed var(--border);
+        }
+        .meta-item { display: flex; flex-direction: column; gap: 4px; }
+        .meta-lbl { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+        .meta-val { font-size: 14px; font-weight: 600; }
+
+        .section-title {
+            font-size: 11px;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 10px;
+            font-weight: 700;
+        }
+
+        .details { margin-bottom: 25px; }
+        .detail-row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .detail-lbl { color: var(--text-muted); font-size: 14px; }
+        .detail-val { font-weight: 500; text-align: right; font-size: 14px; }
+
+        .breakdown-box {
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 15px;
+            margin-bottom: 25px;
+        }
+        .breakdown-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 0;
+            font-size: 13px;
+        }
+        .breakdown-row.total-row {
+            border-top: 1px solid var(--border);
+            margin-top: 8px;
+            padding-top: 12px;
+            font-weight: 700;
+            font-size: 14px;
+        }
+
+        .amount-section { 
+            background: rgba(16, 185, 129, 0.05); 
+            border: 1px solid rgba(16, 185, 129, 0.15);
+            padding: 20px; 
+            border-radius: 16px; 
+            text-align: center;
+            margin-bottom: 25px;
+        }
+        .total-lbl { font-size: 13px; color: var(--text-muted); margin-bottom: 4px; }
+        .total-val { font-size: 32px; font-weight: 800; color: var(--primary); }
+        .payment-type-badge {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--text-muted);
+            margin-top: 4px;
+        }
+
+        .balance-section {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px 20px;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            margin-bottom: 25px;
+            font-size: 14px;
+        }
+        .balance-lbl { color: var(--text-muted); }
+        .balance-val { font-weight: 700; }
+        .paid-in-full {
+            color: #10b981;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .footer { text-align: center; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+        .verified-payment {
+            display: flex; align-items: center; justify-content: center; gap: 6px;
+            margin-top: 20px; color: var(--primary); font-weight: 600; font-size: 12px;
+        }
+        
+        @media print {
+            body { background: white; color: black; }
+            .receipt-card { border: 1px solid #eee; box-shadow: none; }
+            .receipt-card::before { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="receipt-card">
+        <div class="header">
+            <div class="studio-name">$studioName</div>
+            <div class="receipt-label">Official Receipt</div>
+        </div>
+
+        <div class="meta-info">
+            <div class="meta-item">
+                <span class="meta-lbl">Receipt No</span>
+                <span class="meta-val">$receiptNo</span>
+            </div>
+            <div class="meta-item" style="text-align: right;">
+                <span class="meta-lbl">Date</span>
+                <span class="meta-val">$date</span>
+            </div>
+        </div>
+
+        <div class="section-title">Booking Details</div>
+        <div class="details">
+            <div class="detail-row">
+                <span class="detail-lbl">Client</span>
+                <span class="detail-val">$clientName</span>
+            </div>
+            <div class="detail-row">
+                <span class="detail-lbl">Shoot Date & Time</span>
+                <span class="detail-val">$shootDateDisplay @ $shootTimeDisplay</span>
+            </div>
+            <div class="detail-row">
+                <span class="detail-lbl">Venue</span>
+                <span class="detail-val">$venueDisplay</span>
+            </div>
+        </div>
+
+        <div class="section-title">Payment Breakdown</div>
+        <div class="breakdown-box">
+            <div class="breakdown-row">
+                <span>$packageName (Base Package)</span>
+                <span>₱$packagePriceFormatted</span>
+            </div>
+            $addonsHtml
+            <div class="breakdown-row total-row">
+                <span>Total Package Price</span>
+                <span>₱$totalPackagePriceFormatted</span>
+            </div>
+        </div>
+
+        <div class="amount-section">
+            <div class="total-lbl">Amount Paid on this Transaction</div>
+            <div class="total-val">₱$amountPaidFormatted</div>
+            <div class="payment-type-badge">$paymentTypeLabel</div>
+        </div>
+
+        <div class="balance-section">
+            <span class="balance-lbl">Status / Balance</span>
+            <span class="balance-val">$balanceHtml</span>
+        </div>
+
+        <div class="footer">
+            <p>Thank you for choosing $studioName!</p>
+            <p>Your payment is processed securely.</p>
+            
+            <div class="verified-payment">
+                <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+                Securely Processed via Heartifact
+            </div>
+        </div>
+    </div>
+</body>
+</html>
+HTML;
+
+            // Save to file
+            $uploadDir = __DIR__ . '/../../public/uploads/receipts/';
+            if (!is_dir($uploadDir)) mkdir($uploadDir, 0777, true);
+            $fileName = $receiptNo . '.html';
+            file_put_contents($uploadDir . $fileName, $content);
+
+            $receiptUrl = '/current-system/public/uploads/receipts/' . $fileName;
+
+            // Update database
+            $stmtUpdate = $this->db->prepare("UPDATE client_bookings SET receipt_url = ? WHERE id = ?");
+            $stmtUpdate->execute([$receiptUrl, $bookingId]);
+
+            return $receiptUrl;
+        } catch (\Exception $e) {
+            error_log("Error in generateAndSaveReceipt: " . $e->getMessage());
+            return null;
+        }
     }
 }

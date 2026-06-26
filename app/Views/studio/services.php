@@ -233,8 +233,37 @@
             overflow: hidden;
             position: relative;
             border: 1px solid var(--mirror-border);
+            cursor: pointer;
         }
-        .mirror-gallery-item img { width: 100%; height: 100%; object-fit: cover; }
+        .mirror-gallery-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .mirror-gallery-item.pending-upload { border-style: dashed; opacity: 0.85; }
+        .gallery-delete-btn {
+            position: absolute;
+            top: 6px;
+            right: 6px;
+            width: 22px;
+            height: 22px;
+            border: none;
+            border-radius: 50%;
+            background: rgba(220, 38, 38, 0.92);
+            color: #fff;
+            font-size: 14px;
+            line-height: 1;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            transform: scale(0.9);
+            transition: opacity 0.15s ease, transform 0.15s ease;
+            z-index: 12;
+        }
+        .mirror-gallery-item:hover .gallery-delete-btn,
+        .mirror-gallery-item:focus-within .gallery-delete-btn {
+            opacity: 1;
+            transform: scale(1);
+        }
+        .gallery-delete-btn:hover { background: #ef4444; }
         .mirror-gallery-add {
             aspect-ratio: 1;
             border-radius: 8px;
@@ -249,6 +278,118 @@
             position: relative;
         }
         .mirror-gallery-add:hover { border-color: var(--mirror-accent); color: var(--mirror-accent); background: rgba(16,185,129,0.05); }
+
+        .gallery-inspect-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.95);
+            backdrop-filter: blur(10px);
+            z-index: 2100;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.35s ease, visibility 0.35s ease;
+        }
+        .gallery-inspect-overlay.open {
+            display: flex;
+            opacity: 1;
+            visibility: visible;
+        }
+        .image-lightbox-close {
+            position: absolute;
+            top: 24px;
+            right: 24px;
+            background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(16, 185, 129, 0.35);
+            color: #34d399;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            font-size: 20px;
+            cursor: pointer;
+            transition: background 0.2s, border-color 0.2s;
+        }
+        .image-lightbox-close:hover {
+            background: rgba(16, 185, 129, 0.12);
+            border-color: #34d399;
+        }
+        .package-modal-image {
+            width: 100%;
+            max-height: 100vh;
+            object-fit: contain;
+            background-color: #000000;
+        }
+
+        /* Deep view preview (gallery → package modal) */
+        .deep-view-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,.95);
+            z-index: 2000;
+            backdrop-filter: blur(10px);
+            display: flex;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            transition: opacity 0.35s ease, visibility 0.35s ease;
+        }
+        .deep-view-overlay.open {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+        }
+        .deep-view-container { display: grid; grid-template-columns: 1.2fr 1fr; width: 100%; height: 100vh; overflow: hidden; }
+        .deep-view-carousel {
+            background: #000;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            min-height: 0;
+            height: 100%;
+        }
+        .carousel-track { display: flex; height: 100%; width: 100%; transition: transform .5s cubic-bezier(0.4, 0, 0.2, 1); }
+        .carousel-slide { min-width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .carousel-slide img.package-modal-image { pointer-events: none; }
+        .carousel-nav { position: absolute; top: 50%; width: 100%; display: flex; justify-content: space-between; padding: 0 20px; transform: translateY(-50%); pointer-events: none; }
+        .carousel-btn { width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.2); color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; pointer-events: auto; backdrop-filter: blur(4px); transition: background .2s; }
+        .carousel-btn:hover { background: rgba(255,255,255,.2); }
+        .carousel-dots { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+        .carousel-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,.3); cursor: pointer; }
+        .carousel-dot.active { background: #10b981; width: 24px; border-radius: 4px; }
+        .deep-view-content { background: #111; padding: 60px; overflow-y: auto; position: relative; border-left: 1px solid rgba(16, 185, 129, 0.2); }
+        .close-deep-view { position: absolute; top: 30px; right: 30px; background: none; border: none; color: #8b949e; font-size: 32px; cursor: pointer; transition: color .2s; }
+        .close-deep-view:hover { color: #fff; }
+        .dv-header { margin-bottom: 40px; }
+        .dv-cat { font-size: 14px; color: #10b981; font-weight: 700; text-transform: uppercase; margin-bottom: 12px; }
+        .dv-title { font-size: 36px; font-weight: 800; letter-spacing: -1px; margin-bottom: 10px; color: #fff; }
+        .dv-price { font-size: 28px; font-weight: 700; color: #fff; }
+        .dv-section { margin-bottom: 32px; }
+        .dv-section-title { font-size: 16px; font-weight: 700; color: #8b949e; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 16px; display: flex; align-items: center; gap: 10px; }
+        .dv-section-title::after { content: ''; flex: 1; height: 1px; background: rgba(16, 185, 129, 0.2); }
+        .dv-inclusions { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0; }
+        .dv-inclusions li { display: flex; align-items: center; gap: 10px; font-size: 15px; color: #d1d5db; }
+        .dv-inclusions li::before { content: '✓'; color: #10b981; font-weight: 900; }
+        .dv-meta-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 40px; }
+        .dv-meta-box { background: rgba(255,255,255,.05); padding: 16px; border-radius: 12px; text-align: center; border: 1px solid rgba(16, 185, 129, 0.2); }
+        .dv-meta-val { display: block; font-size: 18px; font-weight: 700; color: #fff; }
+        .dv-meta-lbl { font-size: 11px; color: #8b949e; text-transform: uppercase; margin-top: 4px; }
+        .dv-actions { display: flex; gap: 16px; position: sticky; bottom: 0; background: #111; padding-top: 20px; margin-top: 20px; }
+        .btn-deep-edit { flex: 1; padding: 16px; background: linear-gradient(to right, #10b981, #059669); color: #fff; border: none; border-radius: 12px; font-size: 15px; font-weight: 800; cursor: pointer; transition: transform .2s, opacity .2s; }
+        .btn-deep-edit:hover { opacity: .9; transform: translateY(-2px); }
+        .btn-deep-close { flex: 1; padding: 16px; background: rgba(255,255,255,.05); border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399; border-radius: 12px; font-size: 15px; font-weight: 700; cursor: pointer; transition: background .2s; }
+        .btn-deep-close:hover { background: rgba(16, 185, 129, 0.1); }
+
+        .mirror-avatar img.logo-preview {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            border-radius: 18px;
+        }
     </style>
 </head>
 <body>
@@ -273,21 +414,24 @@
                     <!-- Change Banner Button -->
                     <div class="edit-overlay banner-edit">
                         <span class="edit-label">📸 Change Banner</span>
-                        <input type="file" name="cover_photo" accept="image/*" style="position:absolute; inset:0; opacity:0; cursor:pointer;" onchange="previewMirrorImage(this, 'mirror_hero_bg', true)">
+                        <input type="file" id="cover_photo_input" accept="image/*" style="position:absolute; inset:0; opacity:0; cursor:pointer;" onchange="onCoverSelected(this)">
                     </div>
 
                     <div class="mirror-hero-content">
                         <div class="mirror-avatar" id="mirror_pfp">
-                            <?php if(!empty($entity['profile_picture'])): ?>
-                                <img src="<?= htmlspecialchars($entity['profile_picture']) ?>" alt="Logo">
+                            <?php
+                            $logoUrl = !empty($entity['studio_logo_url']) ? $entity['studio_logo_url'] : ($entity['profile_picture'] ?? '');
+                            ?>
+                            <?php if(!empty($logoUrl)): ?>
+                                <img src="<?= htmlspecialchars($logoUrl) ?>" alt="Logo" class="logo-preview" id="mirror_logo_img">
                             <?php else: ?>
-                                📸
+                                <span id="mirror_logo_placeholder">📸</span>
                             <?php endif; ?>
                             
                             <!-- Change Logo Overlay -->
                             <div class="edit-overlay avatar-edit">
                                 <span class="edit-label" style="font-size: 9px; padding: 2px 6px;">Change Logo</span>
-                                <input type="file" name="profile_picture" accept="image/*" style="position:absolute; inset:0; opacity:0; cursor:pointer;" onchange="previewMirrorImage(this, 'mirror_pfp', false)">
+                                <input type="file" id="profile_picture_input" accept="image/*" style="position:absolute; inset:0; opacity:0; cursor:pointer;" onchange="onLogoSelected(this)">
                             </div>
                         </div>
                         <div class="mirror-meta">
@@ -308,21 +452,20 @@
                         
                         <div class="mirror-section-title" style="margin-top: 30px;">🎨 The Visual Gallery</div>
                         <div class="mirror-gallery" id="mirror_gallery_previews">
-                            <?php 
-                            $gallery = json_decode($entity['portfolio_gallery'] ?? '[]', true) ?: [];
-                            foreach($gallery as $img): ?>
-                                <div class="mirror-gallery-item">
-                                    <img src="<?= htmlspecialchars($img) ?>" alt="Gallery">
-                                    <input type="hidden" name="existing_gallery[]" value="<?= htmlspecialchars($img) ?>">
-                                    <button type="button" class="remove-img" onclick="this.parentElement.remove()" style="z-index: 10;">×</button>
+                            <?php foreach ($galleryItems ?? [] as $item): ?>
+                                <div class="mirror-gallery-item" data-gallery-id="<?= (int)$item['id'] ?>" onclick="handleGalleryClick(<?= htmlspecialchars(json_encode([
+                                    'image_url' => $item['image_url'],
+                                    'package_id' => $item['package_id'],
+                                ]), ENT_QUOTES, 'UTF-8') ?>)">
+                                    <img src="<?= htmlspecialchars($item['image_url']) ?>" alt="Gallery">
+                                    <button type="button" class="gallery-delete-btn" title="Delete image" onclick="deleteGalleryImage(event, <?= (int)$item['id'] ?>)">×</button>
                                 </div>
                             <?php endforeach; ?>
                             
-                            <!-- Add More Gallery Item -->
                             <div class="mirror-gallery-add">
                                 <span style="font-size: 24px;">+</span>
                                 <span style="font-size: 10px; font-weight: 700; text-transform: uppercase;">Add Photo</span>
-                                <input type="file" name="portfolio_gallery[]" multiple accept="image/*" style="position:absolute; inset:0; opacity:0; cursor:pointer;" onchange="previewMirrorGallery(this)">
+                                <input type="file" id="portfolio_gallery_input" multiple accept="image/*" style="position:absolute; inset:0; opacity:0; cursor:pointer;" onchange="previewMirrorGallery(this)">
                             </div>
                         </div>
                     </div>
@@ -334,9 +477,35 @@
                             <input type="text" name="address" class="editable-input" value="<?= htmlspecialchars($entity['address'] ?? 'Davao City, Philippines') ?>" placeholder="Enter studio address">
                         </div>
                         
-                        <div class="mirror-section-title">⏰ Opening Hours</div>
-                        <div class="mirror-card">
-                            <textarea name="opening_hours" class="editable-input" style="min-height: 100px; font-size: 13px; line-height: 1.6;" placeholder="Mon - Sat: 9:00 AM - 6:00 PM&#10;Sun: Closed"><?= htmlspecialchars($entity['opening_hours'] ?? '') ?></textarea>
+                        <div class="mirror-section-title">⏰ Operating Hours</div>
+                        <div class="mirror-card" style="padding: 20px;">
+                            <div id="operatingHoursScheduler">
+                                <div style="margin-bottom: 20px;">
+                                    <label style="display: block; font-size: 13px; font-weight: 600; color: #8b949e; margin-bottom: 12px;">Operating Days</label>
+                                    <div style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px;">
+                                        <?php
+                                        $days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                                        $currentHours = !empty($entity['opening_hours']) ? json_decode($entity['opening_hours'], true) : ['days' => [1,2,3,4,5], 'start' => '09:00', 'end' => '18:00'];
+                                        $selectedDays = $currentHours['days'] ?? [1,2,3,4,5];
+                                        foreach ($days as $index => $day): ?>
+                                            <label style="display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer;">
+                                                <input type="checkbox" name="operating_days[]" value="<?= $index + 1 ?>" <?= in_array($index + 1, $selectedDays) ? 'checked' : '' ?> style="width: 18px; height: 18px; accent-color: #10b981;">
+                                                <span style="font-size: 12px; font-weight: 600; color: #e5e7eb;"><?= $day ?></span>
+                                            </label>
+                                        <?php endforeach; ?>
+                                    </div>
+                                </div>
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                                    <div>
+                                        <label style="display: block; font-size: 13px; font-weight: 600; color: #8b949e; margin-bottom: 8px;">Opening Time</label>
+                                        <input type="time" name="opening_time" value="<?= htmlspecialchars($currentHours['start'] ?? '09:00') ?>" class="editable-input" style="padding: 10px;">
+                                    </div>
+                                    <div>
+                                        <label style="display: block; font-size: 13px; font-weight: 600; color: #8b949e; margin-bottom: 8px;">Closing Time</label>
+                                        <input type="time" name="closing_time" value="<?= htmlspecialchars($currentHours['end'] ?? '18:00') ?>" class="editable-input" style="padding: 10px;">
+                                    </div>
+                                </div>
+                            </div>
                         </div>
 
                         <!-- Interactive Stat Boxes (Static Preview) -->
@@ -507,6 +676,166 @@
         </form>
     </div>
 </div>
+
+<!-- Package Deep View (gallery → package preview) -->
+<div class="deep-view-overlay" id="adminDeepView">
+    <div class="deep-view-container">
+        <div class="deep-view-carousel">
+            <div class="carousel-track" id="adminCarouselTrack"></div>
+            <div class="carousel-nav">
+                <button type="button" class="carousel-btn" onclick="moveAdminCarousel(-1)">❮</button>
+                <button type="button" class="carousel-btn" onclick="moveAdminCarousel(1)">❯</button>
+            </div>
+            <div class="carousel-dots" id="adminCarouselDots"></div>
+        </div>
+        <div class="deep-view-content">
+            <button type="button" class="close-deep-view" onclick="closeAdminDeepView()">✕</button>
+            <div class="dv-header">
+                <div class="dv-cat" id="adminDvCat"></div>
+                <h1 class="dv-title" id="adminDvTitle"></h1>
+                <div class="dv-price" id="adminDvPrice"></div>
+            </div>
+            <div class="dv-meta-grid">
+                <div class="dv-meta-box">
+                    <span class="dv-meta-val" id="adminDvDuration"></span>
+                    <span class="dv-meta-lbl">Duration</span>
+                </div>
+                <div class="dv-meta-box">
+                    <span class="dv-meta-val" id="adminDvPax"></span>
+                    <span class="dv-meta-lbl">Pax</span>
+                </div>
+                <div class="dv-meta-box">
+                    <span class="dv-meta-val" id="adminDvTurnaround"></span>
+                    <span class="dv-meta-lbl">Turnaround</span>
+                </div>
+            </div>
+            <div class="dv-section">
+                <div class="dv-section-title">Package Inclusions</div>
+                <ul class="dv-inclusions" id="adminDvInclusions"></ul>
+            </div>
+            <div class="dv-actions">
+                <button type="button" class="btn-deep-edit" id="adminDvEditBtn" onclick="editFromDeepView()">Edit Package</button>
+                <button type="button" class="btn-deep-close" onclick="closeAdminDeepView()">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Full-screen lightbox for unlinked gallery images -->
+<div id="imageLightbox" class="gallery-inspect-overlay" onclick="if(event.target===this) closeImageLightbox()">
+    <button type="button" class="image-lightbox-close" onclick="closeImageLightbox()">✕</button>
+    <img id="imageLightboxImg" class="package-modal-image" src="" alt="Gallery image">
+</div>
+
+<script>
+<?php
+$studioPackageMap = [];
+foreach ($packages as $pkg) {
+    $studioPackageMap[(int)$pkg['id']] = [
+        'id' => (int)$pkg['id'],
+        'name' => $pkg['name'],
+        'category' => $pkg['category'],
+        'price' => (float)$pkg['price'],
+        'duration' => $pkg['duration'],
+        'pax' => $pkg['pax'],
+        'turnaround' => $pkg['turnaround_time'],
+        'images' => json_decode($pkg['sample_images'] ?? '[]', true) ?: [],
+        'inclusions' => json_decode($pkg['inclusions'] ?? '[]', true) ?: [],
+        'addons' => json_decode($pkg['add_ons'] ?? '[]', true) ?: [],
+    ];
+}
+?>
+const STUDIO_PACKAGES = <?= json_encode($studioPackageMap, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+let adminCurrentPkg = null;
+let adminCurrentSlide = 0;
+
+function handleGalleryClick(item) {
+    const pkgId = item.package_id ? parseInt(item.package_id, 10) : 0;
+    if (pkgId && STUDIO_PACKAGES[pkgId]) {
+        let startIdx = 0;
+        const images = STUDIO_PACKAGES[pkgId].images || [];
+        if (item.image_url) {
+            const idx = images.indexOf(item.image_url);
+            if (idx >= 0) startIdx = idx;
+        }
+        openAdminDeepView(STUDIO_PACKAGES[pkgId], startIdx);
+        return;
+    }
+    openImageLightbox(item.image_url);
+}
+
+function openAdminDeepView(pkg, startSlideIndex = 0) {
+    adminCurrentPkg = pkg;
+    document.getElementById('adminDvCat').textContent = pkg.category || 'Service';
+    document.getElementById('adminDvTitle').textContent = pkg.name;
+    document.getElementById('adminDvPrice').textContent = '₱' + pkg.price.toLocaleString();
+    document.getElementById('adminDvDuration').textContent = pkg.duration || '—';
+    document.getElementById('adminDvPax').textContent = pkg.pax || '—';
+    document.getElementById('adminDvTurnaround').textContent = pkg.turnaround || '—';
+    document.getElementById('adminDvInclusions').innerHTML = (pkg.inclusions || []).map(i => `<li>${i}</li>`).join('');
+
+    const track = document.getElementById('adminCarouselTrack');
+    const dots = document.getElementById('adminCarouselDots');
+    track.innerHTML = (pkg.images || []).length
+        ? pkg.images.map(img => `<div class="carousel-slide"><img class="package-modal-image" src="${img}" alt=""></div>`).join('')
+        : '<div class="carousel-slide">📷</div>';
+    dots.innerHTML = (pkg.images || []).map((_, i) => `<div class="carousel-dot ${i===0?'active':''}" onclick="goToAdminSlide(${i})"></div>`).join('');
+
+    adminCurrentSlide = Math.min(startSlideIndex, Math.max((pkg.images || []).length - 1, 0));
+    updateAdminCarousel();
+
+    document.getElementById('adminDeepView').classList.add('open');
+    document.body.style.overflow = 'hidden';
+}
+
+function closeAdminDeepView() {
+    document.getElementById('adminDeepView').classList.remove('open');
+    document.body.style.overflow = '';
+    adminCurrentPkg = null;
+}
+
+function editFromDeepView() {
+    if (!adminCurrentPkg) return;
+    const id = adminCurrentPkg.id;
+    closeAdminDeepView();
+    editPackage(id);
+}
+
+function moveAdminCarousel(dir) {
+    const track = document.getElementById('adminCarouselTrack');
+    const slides = track.querySelectorAll('.carousel-slide');
+    if (!slides.length) return;
+    adminCurrentSlide = (adminCurrentSlide + dir + slides.length) % slides.length;
+    updateAdminCarousel();
+}
+
+function goToAdminSlide(idx) {
+    adminCurrentSlide = idx;
+    updateAdminCarousel();
+}
+
+function updateAdminCarousel() {
+    const track = document.getElementById('adminCarouselTrack');
+    track.style.transform = `translateX(-${adminCurrentSlide * 100}%)`;
+    document.querySelectorAll('#adminCarouselDots .carousel-dot').forEach((dot, i) => {
+        dot.classList.toggle('active', i === adminCurrentSlide);
+    });
+}
+
+function openImageLightbox(imageUrl) {
+    document.getElementById('imageLightboxImg').src = imageUrl || '';
+    document.getElementById('imageLightbox').classList.add('open');
+    document.body.style.overflow = 'hidden';
+}
+
+function closeImageLightbox() {
+    document.getElementById('imageLightbox').classList.remove('open');
+    document.getElementById('imageLightboxImg').src = '';
+    if (!document.getElementById('adminDeepView').classList.contains('open')) {
+        document.body.style.overflow = '';
+    }
+}
+</script>
 
 <script>
 let isEditing = false;
@@ -783,52 +1112,120 @@ async function deletePackage(id) {
 </script>
 
 <script>
+    let pendingLogoFile = null;
+    let pendingCoverFile = null;
+    let pendingGalleryFiles = [];
+
+    function onLogoSelected(input) {
+        if (!input.files || !input.files[0]) return;
+        pendingLogoFile = input.files[0];
+        previewMirrorImage(input, 'mirror_pfp', false);
+    }
+
+    function onCoverSelected(input) {
+        if (!input.files || !input.files[0]) return;
+        pendingCoverFile = input.files[0];
+        previewMirrorImage(input, 'mirror_hero_bg', true);
+    }
+
     function previewMirrorImage(input, targetId, isBg) {
         const target = document.getElementById(targetId);
-        if (input.files && input.files[0]) {
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                if (isBg) {
-                    target.style.backgroundImage = `url('${e.target.result}')`;
-                } else {
-                    target.innerHTML = `<img src="${e.target.result}">`;
-                    // Re-add the overlay because innerHTML clears it
-                    const overlay = document.createElement('div');
-                    overlay.className = 'edit-overlay avatar-edit';
-                    overlay.innerHTML = `
-                        <span class="edit-label" style="font-size: 9px; padding: 2px 6px;">Change Logo</span>
-                        <input type="file" name="profile_picture" accept="image/*" style="position:absolute; inset:0; opacity:0; cursor:pointer;" onchange="previewMirrorImage(this, 'mirror_pfp', false)">
-                    `;
-                    target.appendChild(overlay);
+        if (!input.files || !input.files[0]) return;
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            if (isBg) {
+                target.style.backgroundImage = `url('${e.target.result}')`;
+            } else {
+                const placeholder = document.getElementById('mirror_logo_placeholder');
+                if (placeholder) placeholder.remove();
+
+                let img = document.getElementById('mirror_logo_img');
+                if (!img) {
+                    img = document.createElement('img');
+                    img.id = 'mirror_logo_img';
+                    img.className = 'logo-preview';
+                    img.alt = 'Logo';
+                    const overlay = target.querySelector('.avatar-edit');
+                    target.insertBefore(img, overlay || null);
                 }
+                img.src = e.target.result;
             }
-            reader.readAsDataURL(input.files[0]);
-        }
+        };
+        reader.readAsDataURL(input.files[0]);
     }
 
     function previewMirrorGallery(input) {
         const target = document.getElementById('mirror_gallery_previews');
         const addButton = target.querySelector('.mirror-gallery-add');
-        if (input.files) {
-            Array.from(input.files).forEach(file => {
-                const reader = new FileReader();
-                reader.onload = function(e) {
-                    const item = document.createElement('div');
-                    item.className = 'mirror-gallery-item';
-                    item.innerHTML = `
-                        <img src="${e.target.result}">
-                        <button type="button" class="remove-img" onclick="this.parentElement.remove()" style="z-index: 10;">×</button>
-                    `;
-                    target.insertBefore(item, addButton);
-                }
-                reader.readAsDataURL(file);
-            });
+        if (!input.files) return;
+
+        Array.from(input.files).forEach((file) => {
+            const fileIndex = pendingGalleryFiles.length;
+            pendingGalleryFiles.push(file);
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const item = document.createElement('div');
+                item.className = 'mirror-gallery-item pending-upload';
+                item.dataset.pendingIndex = String(fileIndex);
+                item.innerHTML = `
+                    <img src="${e.target.result}" alt="Pending upload">
+                    <button type="button" class="gallery-delete-btn" title="Remove" onclick="removePendingGalleryItem(event, ${fileIndex})">×</button>
+                `;
+                target.insertBefore(item, addButton);
+            };
+            reader.readAsDataURL(file);
+        });
+        input.value = '';
+    }
+
+    function removePendingGalleryItem(e, index) {
+        e.stopPropagation();
+        pendingGalleryFiles[index] = null;
+        const el = document.querySelector(`.mirror-gallery-item.pending-upload[data-pending-index="${index}"]`);
+        if (el) el.remove();
+    }
+
+    async function deleteGalleryImage(e, galleryId) {
+        e.stopPropagation();
+        if (!confirm('Remove this image from The Visual Gallery?')) return;
+
+        try {
+            const res = await fetch(`/current-system/api/gallery/${galleryId}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (data.status !== 'success') {
+                showStudioToast(data.message || 'Failed to delete image', 'error');
+                return;
+            }
+            const item = document.querySelector(`.mirror-gallery-item[data-gallery-id="${galleryId}"]`);
+            if (item) item.remove();
+            showStudioToast('Gallery image deleted.');
+        } catch (err) {
+            showStudioToast('Server error while deleting image', 'error');
         }
+    }
+
+    function escapeHtml(str) {
+        const div = document.createElement('div');
+        div.textContent = str || '';
+        return div.innerHTML;
     }
 
     document.getElementById('profileForm').onsubmit = async function(e) {
         e.preventDefault();
         const formData = new FormData(this);
+
+        if (pendingLogoFile) {
+            formData.delete('profile_picture');
+            formData.append('profile_picture', pendingLogoFile, pendingLogoFile.name);
+        }
+        if (pendingCoverFile) {
+            formData.delete('cover_photo');
+            formData.append('cover_photo', pendingCoverFile, pendingCoverFile.name);
+        }
+        pendingGalleryFiles.filter(Boolean).forEach(file => {
+            formData.append('portfolio_gallery[]', file, file.name);
+        });
         
         try {
             const res = await fetch('/current-system/api/studio/profile/update', {
@@ -837,6 +1234,10 @@ async function deletePackage(id) {
             });
             const r = await res.json();
             if (r.status === 'success') {
+                if (r.studio_logo_url) {
+                    const logoImg = document.getElementById('mirror_logo_img');
+                    if (logoImg) logoImg.src = r.studio_logo_url;
+                }
                 showStudioToast('Studio profile updated successfully!');
                 setTimeout(() => location.reload(), 1000);
             } else {

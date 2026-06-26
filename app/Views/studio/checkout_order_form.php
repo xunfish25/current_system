@@ -403,7 +403,7 @@
             const r = await fetch('/current-system/api/studio/checkout/session-info');
             const d = await r.json();
             if (d.status === 'success') {
-                document.getElementById('inp_fullname').value = d.owner_name || '';
+                document.getElementById('inp_fullname').value = d.name || '';
             }
         } catch(e) {}
     }

@@ -74,14 +74,60 @@
                     ?>
                     <h3><?= $stage ?> <span style="float: right; opacity: 0.5; font-size: 12px; background: rgba(255,255,255,0.1); padding: 2px 6px; border-radius: 10px;"><?= $totalStageCount ?></span></h3>
                     
-                    <?php foreach ($stageBookings as $b): $s = strtoupper($b['status']); ?>
-                        <div class="card" style="border-left: 3px solid <?= $b['payment_status'] === 'paid' ? '#10b981' : '#f59e0b' ?>; position: relative; padding: 15px; margin-bottom: 15px;" onclick='showBookingDetails(<?= htmlspecialchars(json_encode($b), ENT_QUOTES, 'UTF-8') ?>)'>
+                    <?php foreach ($stageBookings as $b): 
+                        $s = strtoupper($b['status']);
+                        
+                        // Define inline helper for backward compatibility/dynamic evaluation
+                        if (!function_exists('getGranularPaymentStatus')) {
+                            function getGranularPaymentStatus($booking) {
+                                $dbStatus = $booking['payment_status'] ?? 'pending';
+                                // If the DB already has a granular milestone, trust it completely
+                                if (in_array($dbStatus, ['Downpayment', 'Partial Payment', 'Full Payment', 'failed'])) {
+                                    return $dbStatus;
+                                }
+                                // Only infer from reservation_fee for legacy rows where the booking has
+                                // already been CONFIRMED or COMPLETED by the webhook but payment_status
+                                // was never updated (old data). Never infer for INQUIRY bookings —
+                                // they are created with a reservation_fee BEFORE payment is confirmed.
+                                $bookingStatus = strtoupper($booking['status'] ?? '');
+                                $isConfirmed = in_array($bookingStatus, ['CONFIRMED', 'RESERVED', 'IN_PROGRESS', 'COMPLETED']);
+                                if (!$isConfirmed) {
+                                    return 'Pending';
+                                }
+                                $amtPaid = (float)($booking['reservation_fee'] ?? 0);
+                                $pkgPrice = (float)($booking['package_price'] ?? 0);
+                                if ($amtPaid <= 0) {
+                                    return 'Pending';
+                                }
+                                if ($pkgPrice > 0 && $amtPaid >= $pkgPrice) {
+                                    return 'Full Payment';
+                                }
+                                if ($amtPaid == 1000.00) {
+                                    return 'Downpayment';
+                                }
+                                if ($amtPaid > 1000.00 && $amtPaid < $pkgPrice) {
+                                    return 'Partial Payment';
+                                }
+                                return 'Downpayment'; // confirmed booking with some payment
+                            }
+                        }
+                        
+                        $pStatus = getGranularPaymentStatus($b);
+                        $pColor = '#f59e0b'; // default orange/warning
+                        if ($pStatus === 'Full Payment') {
+                            $pColor = '#10b981'; // emerald green
+                        } else if ($pStatus === 'Downpayment' || $pStatus === 'Partial Payment') {
+                            $pColor = '#3b82f6'; // progress blue
+                        }
+                        $b['payment_status'] = $pStatus;
+                    ?>
+                        <div class="card" style="border-left: 3px solid <?= $pColor ?>; position: relative; padding: 15px; margin-bottom: 15px;" onclick='showBookingDetails(<?= htmlspecialchars(json_encode($b), ENT_QUOTES, 'UTF-8') ?>)'>
                             <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px;">
                                 <div style="font-size: 10px; padding: 2px 6px; border-radius: 4px; background: rgba(255,255,255,0.05); color: #8b949e; font-weight: 700;">
                                     <?= $b['client_user_id'] ? 'CLIENT' : 'GUEST' ?>
                                 </div>
-                                <div style="font-size: 10px; color: <?= $b['payment_status'] === 'paid' ? '#10b981' : '#f59e0b' ?>; font-weight: 700;">
-                                    <?= strtoupper($b['payment_status'] ?: 'unpaid') ?>
+                                <div style="font-size: 10px; color: <?= $pColor ?>; font-weight: 700;">
+                                    <?= strtoupper(str_replace('_', ' ', $pStatus)) ?>
                                 </div>
                             </div>
 
@@ -280,7 +326,6 @@
                                 <?php if(!empty($b['receipt_url'])): ?>
                                     <div style="display: flex; gap: 5px; margin-top: 5px;">
                                         <a href="<?= htmlspecialchars($b['receipt_url']) ?>" target="_blank" class="btn btn-outline" style="font-size: 10px; padding: 4px 8px; flex: 1; text-align: center; text-decoration: none; background: #30363d; border-radius: 4px;">View Receipt</a>
-                                        <button class="btn" style="font-size: 10px; padding: 4px 8px; background: #1f2937; width: auto; margin-bottom: 0;" onclick="generateReceipt(<?= $b['id'] ?>)" title="Regenerate">🔄</button>
                                     </div>
                                 <?php endif; ?>
                             </td>
@@ -348,6 +393,10 @@
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                             <span style="color: #9ca3af;">Payment Type</span>
                             <span style="text-transform: capitalize; font-weight: 600;">${b.payment_type || 'downpayment'}</span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                            <span style="color: #9ca3af;">Payment Status</span>
+                            <span style="text-transform: uppercase; font-weight: 700; color: ${b.payment_status === 'Full Payment' ? '#10b981' : (b.payment_status === 'Downpayment' || b.payment_status === 'Partial Payment' ? '#3b82f6' : '#f59e0b')};">${b.payment_status || 'pending'}</span>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center;">
                             <span style="color: #9ca3af;">Amount Collected</span>

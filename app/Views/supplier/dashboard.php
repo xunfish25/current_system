@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -81,8 +82,13 @@
             margin-bottom: 10px;
         }
 
-        .widget.profit .value { color: #10b981; }
-        .widget.warning .value { color: #d29922; }
+        .widget.profit .value {
+            color: #10b981;
+        }
+
+        .widget.warning .value {
+            color: #d29922;
+        }
 
         .widget-btn {
             display: inline-block;
@@ -147,6 +153,7 @@
         }
     </style>
 </head>
+
 <body>
 
     <div class="header">
@@ -157,10 +164,10 @@
     </div>
 
     <div class="container">
-        
+
         <div class="widget-grid">
             <div class="widget profit">
-                <h3>Total Revenue</h3>
+                <h3>Total Sales</h3>
                 <div class="value">₱<?= number_format($totalRevenue, 2) ?></div>
                 <a href="/current-system/supplier/orders" class="widget-btn">View Earnings</a>
             </div>
@@ -181,36 +188,40 @@
             </div>
         </div>
 
-        </div>
+    </div>
 
-        <div class="modules-grid">
-            <div class="module-card">
-                <h2>🛍️ Product Management</h2>
-                <p>Manage your wholesale catalog. Add new equipment, update bulk pricing, and monitor stock levels for studio buyers.</p>
-                <a href="/current-system/supplier/products" class="btn">Manage Products</a>
-            </div>
-            <div class="module-card">
-                <h2>📦 Order Fulfillment</h2>
-                <p>Track incoming orders from Studio Owners. Process payments and mark items as delivered to trigger automatic inventory transfers.</p>
-                <a href="/current-system/supplier/orders" class="btn">View Orders</a>
-            </div>
-            <?php if($isOwner): ?>
+    <div class="modules-grid">
+        <div class="module-card">
+            <h2>🛍️ Product Management</h2>
+            <p>Manage your wholesale catalog. Add new equipment, update bulk pricing, and monitor stock levels for
+                studio buyers.</p>
+            <a href="/current-system/supplier/products" class="btn">Manage Products</a>
+        </div>
+        <div class="module-card">
+            <h2>📦 Order Fulfillment</h2>
+            <p>Track incoming orders from Studio Owners. Process payments and mark items as delivered to trigger
+                automatic inventory transfers.</p>
+            <a href="/current-system/supplier/orders" class="btn">View Orders</a>
+        </div>
+        <?php if ($isOwner): ?>
             <div class="module-card" style="border-color:rgba(16,185,129,.3);background:rgba(16,185,129,.04)">
                 <h2>⚡ Payment Gateway</h2>
-                <p>Connect your PayMongo account to enable studio owners to pay for approved batch orders via GCash, Credit Card, or Bank Transfer.</p>
+                <p>Connect your PayMongo account to enable studio owners to pay for approved batch orders via GCash, Credit
+                    Card, or Bank Transfer.</p>
                 <a href="/current-system/supplier/payment-gateway" class="btn">Configure Gateway</a>
             </div>
-            <?php else: ?>
+        <?php else: ?>
             <div class="module-card" style="opacity:.45;filter:grayscale(1)">
                 <h2>⚡ Payment Gateway</h2>
                 <p>Only the supplier account owner can configure payment credentials.</p>
                 <span class="btn" style="background:#374151;cursor:not-allowed">🔒 Owner Only</span>
             </div>
-            <?php endif; ?>
-        </div>
+        <?php endif; ?>
+    </div>
 
 
     </div>
 
 </body>
+
 </html>

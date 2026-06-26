@@ -50,6 +50,33 @@ class StudioController {
         $pkgStmt->execute([$studioId]);
         $packages = $pkgStmt->fetchAll(PDO::FETCH_ASSOC);
 
+        $allPkgStmt = $this->db->prepare("
+            SELECT * FROM studio_packages
+            WHERE entity_id = ?
+            ORDER BY created_at DESC
+        ");
+        $allPkgStmt->execute([$studioId]);
+        $allPackages = $allPkgStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        require_once __DIR__ . '/../Models/GalleryModel.php';
+        $galleryModel = new \App\Models\GalleryModel($this->db);
+        $galleryModel->ensureTables();
+        $galleryModel->migrateFromLegacyJson($studioId);
+        $galleryModel->backfillAllPackageImages($studioId);
+        $galleryItems = $galleryModel->getByEntity($studioId);
+
+        require_once __DIR__ . '/../Models/ProfileTrafficModel.php';
+        $trafficModel = new \App\Models\ProfileTrafficModel($this->db);
+        $skipTrack = false;
+        if (isset($_SESSION['user_id']) && (int) $studio['owner_id'] === (int) $_SESSION['user_id']) {
+            $skipTrack = true;
+        }
+        if (!$skipTrack) {
+            $visitorIp = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+            $sessionToken = session_id() ?: null;
+            $trafficModel->recordView($studioId, $visitorIp, $sessionToken);
+        }
+
         require_once __DIR__ . '/../Views/home/studio_profile.php';
     }
 
@@ -169,22 +196,30 @@ class StudioController {
         $stmtJobs->execute([$entityId]);
         $openJobs = $stmtJobs->fetchColumn();
 
-        // Pending Media Audits (To be re-integrated with unified bookings)
+        // Pending Media Audits
         $pendingAudits = 0;
+        try {
+            $stmtAudits = $this->db->prepare("
+                SELECT COUNT(*) FROM booking_fulfillments bf
+                INNER JOIN client_bookings cb ON (bf.client_booking_id = cb.id OR bf.booking_id = cb.id)
+                WHERE cb.studio_id = ? AND bf.audit_status = 'Pending Review'
+            ");
+            $stmtAudits->execute([$entityId]);
+            $pendingAudits = (int) $stmtAudits->fetchColumn();
+        } catch (\Exception $e) {
+            $pendingAudits = 0;
+        }
 
-        // Net Profit - using consolidated finance_transactions table
-        $stmtFinance = $this->db->prepare("
-            SELECT 
-                SUM(CASE WHEN transaction_type = 'Income' THEN amount ELSE 0 END) as income,
-                SUM(CASE WHEN transaction_type IN ('OPEX', 'CAPEX') THEN amount ELSE 0 END) as expenses
-            FROM finance_transactions 
-            WHERE entity_id = ?
-        ");
-        $stmtFinance->execute([$entityId]);
-        $financeData = $stmtFinance->fetch(PDO::FETCH_ASSOC);
-        $income = $financeData['income'] ?? 0;
-        $expenses = $financeData['expenses'] ?? 0;
-        $netProfit = $income - $expenses;
+        // Net Profit — synced to Current Month Take Home Profit engine
+        require_once __DIR__ . '/../Models/FinanceModel.php';
+        $financeModel = new \App\Models\FinanceModel($this->db);
+        $dashboardMetrics = $financeModel->getDashboardMetrics($entityId);
+        $netProfit = $dashboardMetrics['take_home_profit'];
+
+        // Studio profile traffic analytics
+        require_once __DIR__ . '/../Models/ProfileTrafficModel.php';
+        $trafficModel = new \App\Models\ProfileTrafficModel($this->db);
+        $trafficStats = $trafficModel->getStats($entityId);
 
         // Set session variables for dashboard (avoid duplication)
         if (!isset($_SESSION['is_studio_owner']) || $_SESSION['is_studio_owner'] !== $isOwner) {
@@ -198,6 +233,9 @@ class StudioController {
             'openJobs' => $openJobs,
             'pendingAudits' => $pendingAudits,
             'netProfit' => $netProfit,
+            'trafficStats' => $trafficStats,
+            'totalInquiries' => $totalInquiries,
+            'totalConfirmed' => $totalConfirmed,
             'entity' => $entity,
             'isEmployee' => $isEmployee,
             'isOwner' => $isOwner,
@@ -1300,7 +1338,29 @@ Heartifact
             $entityId = $entity['id'];
         }
 
-        $stmtInc = $this->db->prepare("SELECT * FROM finance_income WHERE entity_id = ? ORDER BY date DESC, created_at DESC");
+        require_once __DIR__ . '/PayMongoController.php';
+        $payMongo = new PayMongoController($this->db);
+        $stmtSync = $this->db->prepare("
+            SELECT id FROM client_bookings
+            WHERE studio_id = ? AND reservation_fee > 0
+              AND status IN ('CONFIRMED', 'IN_PROGRESS', 'COMPLETED')
+        ");
+        $stmtSync->execute([$entityId]);
+        foreach ($stmtSync->fetchAll(PDO::FETCH_COLUMN) as $bookingId) {
+            try {
+                $payMongo->ensureBookingFinancialRecords((int) $bookingId);
+            } catch (\Throwable $e) {
+                error_log("Finance sync booking {$bookingId}: " . $e->getMessage());
+            }
+        }
+
+        $stmtInc = $this->db->prepare("
+            SELECT fi.*, cb.client_name 
+            FROM finance_income fi
+            LEFT JOIN client_bookings cb ON (fi.client_booking_id = cb.id OR fi.client_booking_id = cb.paymongo_session_id)
+            WHERE fi.entity_id = ? 
+            ORDER BY fi.date DESC, fi.created_at DESC
+        ");
         $stmtInc->execute([$entityId]);
         $incomeRecords = $stmtInc->fetchAll(PDO::FETCH_ASSOC);
 
@@ -1318,7 +1378,7 @@ Heartifact
 
         // Fetch client bookings for the Payment Tracker
         $stmtBookings = $this->db->prepare("
-            SELECT cb.*, sp.name as package_name 
+            SELECT cb.*, sp.name as package_name, sp.price as package_price
             FROM client_bookings cb
             LEFT JOIN studio_packages sp ON cb.package_id = sp.id
             WHERE cb.studio_id = ? 
@@ -1337,18 +1397,22 @@ Heartifact
         // Fetch payment credentials
         $credentials = $financeModel->getPaymentCredentials($entityId);
 
-        // --- NEW ROI PROFIT CALCULATION ---
-        // Fetch current month OPEX
-        $stmtOpex = $this->db->prepare("SELECT SUM(amount) FROM studio_opex WHERE entity_id = ? AND MONTH(date) = MONTH(CURRENT_DATE()) AND YEAR(date) = YEAR(CURRENT_DATE())");
-        $stmtOpex->execute([$entityId]);
-        $currentMonthOpex = (float) $stmtOpex->fetchColumn();
+        // Fetch Balance Sheet data
+        $balanceSheet = $financeModel->getBalanceSheet($entityId);
 
-        // Fetch current month Revenue from finance_income
-        $stmtRev = $this->db->prepare("SELECT SUM(amount) FROM finance_income WHERE entity_id = ? AND MONTH(date) = MONTH(CURRENT_DATE()) AND YEAR(date) = YEAR(CURRENT_DATE())");
-        $stmtRev->execute([$entityId]);
-        $currentMonthRevenue = (float) $stmtRev->fetchColumn();
+        // Dashboard analytics — synced to Income ledger, OPEX, CAPEX Section B pipelines
+        $dashboardMetrics = $financeModel->getDashboardMetrics($entityId);
 
-        // Get ROI Goal from studio_capex active assets (correct table)
+        $currentMonthOpex = $dashboardMetrics['current_month_opex'];
+        $currentMonthRevenue = $dashboardMetrics['current_month_gross_income'];
+        $takeHomeProfit = $dashboardMetrics['take_home_profit'];
+        $totalInvestment = $dashboardMetrics['total_investment'];
+        $sectionBCapexSpent = $dashboardMetrics['section_b_capex_spent'];
+        $currentInvestmentBalance = $dashboardMetrics['investment_balance'];
+        $totalRevenue = $dashboardMetrics['total_booking_revenue'];
+        $monthlyDepreciationEstimate = $dashboardMetrics['monthly_depreciation_estimate'];
+
+        // ROI goal still used on CAPEX tab recovery controls
         $stmtCapexRoi = $this->db->prepare("
             SELECT SUM(monthly_roi_requirement) FROM studio_capex 
             WHERE entity_id = ? 
@@ -1357,19 +1421,10 @@ Heartifact
         $stmtCapexRoi->execute([$entityId]);
         $monthlyRoiGoal = (float) $stmtCapexRoi->fetchColumn();
 
-        // Total net profit (all-time income minus all-time OPEX) — used for ROI progress
         $totalNetProfit = max(0, $summary['Income'] - $summary['OPEX']);
-        
-        // Investment Balance: total_investment - sum(capex from studio_capex — the displayed table)
-        $totalInvestment = $summary['Investment'];
-        $sumCapex = array_sum(array_column($capexRecords, 'cost')); // from studio_capex
-        $currentInvestmentBalance = $totalInvestment - $sumCapex;
 
-        // Calculate Take Home Profit: Current Month Income - (Current Month OPEX + Monthly ROI Goal)
-        $takeHomeProfit = $currentMonthRevenue - ($currentMonthOpex + $monthlyRoiGoal);
-
-        // Total Booking Revenue: Lifetime sum of the income table.
-        $totalRevenue = $summary['Income'];
+        $lockedPeriods = $financeModel->getLockedPeriods($entityId);
+        $financeModel->ensureFinancialStatementsTable();
 
         require_once __DIR__ . '/../Views/studio/finance.php';
     }
@@ -1537,6 +1592,13 @@ Heartifact
 
         $packages = $opsModel->getPackages($entityId);
 
+        require_once __DIR__ . '/../Models/GalleryModel.php';
+        $galleryModel = new \App\Models\GalleryModel($this->db);
+        $galleryModel->ensureTables();
+        $galleryModel->migrateFromLegacyJson($entityId);
+        $galleryModel->backfillAllPackageImages($entityId);
+        $galleryItems = $galleryModel->getByEntity($entityId);
+
         require_once __DIR__ . '/../Views/studio/services.php';
     }
 
@@ -1586,6 +1648,12 @@ Heartifact
         require_once __DIR__ . '/../Models/OperationsModel.php';
         $opsModel = new \App\Models\OperationsModel($this->db);
         if ($opsModel->addPackage($entityId, $name, $category, $description, $price, $duration, $pax, $turnaround, $inclusions, $sampleImages, $addOns)) {
+            $packageId = (int) $this->db->lastInsertId();
+            if (!empty($sampleImages)) {
+                require_once __DIR__ . '/../Models/GalleryModel.php';
+                $galleryModel = new \App\Models\GalleryModel($this->db);
+                $galleryModel->syncPackageImages($entityId, $packageId, $sampleImages);
+            }
             echo json_encode(['status' => 'success']);
         } else {
             echo json_encode(['status' => 'error', 'message' => 'Failed to save package.']);
@@ -1616,6 +1684,7 @@ Heartifact
 
         $existingImages = json_decode($_POST['existing_images'] ?? '[]', true) ?: [];
         $sampleImages   = $existingImages;
+        $newlyUploaded  = [];
 
         $uploadDir = __DIR__ . '/../../public/uploads/packages/';
         if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
@@ -1628,7 +1697,9 @@ Heartifact
                 $ext      = pathinfo($_FILES['sample_images']['name'][$i], PATHINFO_EXTENSION);
                 $fileName = uniqid('pkg_', true) . '.' . strtolower($ext);
                 if (move_uploaded_file($tmp, $uploadDir . $fileName)) {
-                    $sampleImages[] = '/current-system/public/uploads/packages/' . $fileName;
+                    $path = '/current-system/public/uploads/packages/' . $fileName;
+                    $sampleImages[] = $path;
+                    $newlyUploaded[] = $path;
                 }
             }
         }
@@ -1641,6 +1712,9 @@ Heartifact
         error_log("[UPDATE_PACKAGE] Rows affected by real update: $rowCount");
 
         if ($rowCount >= 0) {
+            require_once __DIR__ . '/../Models/GalleryModel.php';
+            $galleryModel = new \App\Models\GalleryModel($this->db);
+            $galleryModel->syncPackageImages($entityId, $packageId, $sampleImages);
             echo json_encode(['status' => 'success', 'debug_rows' => $rowCount]);
         } else {
             echo json_encode(['status' => 'error', 'message' => 'Failed to update package in database.']);
@@ -2270,11 +2344,12 @@ Heartifact
         $customer = filter_input(INPUT_POST, 'customer_id', FILTER_SANITIZE_NUMBER_INT);
         $package = filter_input(INPUT_POST, 'package_id', FILTER_SANITIZE_NUMBER_INT);
         $date = filter_input(INPUT_POST, 'booking_date', FILTER_SANITIZE_STRING);
+        $time = filter_input(INPUT_POST, 'booking_time', FILTER_SANITIZE_STRING) ?: '00:00:00';
         $notes = filter_input(INPUT_POST, 'notes', FILTER_SANITIZE_STRING);
         
         require_once __DIR__ . '/../Models/OperationsModel.php';
         $opsModel = new \App\Models\OperationsModel($this->db);
-        if ($opsModel->addBooking($entity['id'], $customer, $package, $date, $notes)) {
+        if ($opsModel->addBooking($entity['id'], $customer, $package, $date, $time, $notes)) {
             echo json_encode(['status' => 'success']);
         } else {
             echo json_encode(['status' => 'error']);
@@ -2319,6 +2394,10 @@ Heartifact
         
         $stmt = $this->db->prepare("UPDATE client_bookings SET status = ?, updated_at = NOW() WHERE id = ?");
         if ($stmt->execute([$status, $bookingId])) {
+            if (in_array(strtoupper($status), ['CONFIRMED', 'IN_PROGRESS'], true)) {
+                require_once __DIR__ . '/../Models/SessionReminderModel.php';
+                (new \App\Models\SessionReminderModel($this->db))->applyLateBookingGuard((int) $bookingId);
+            }
             echo json_encode(['status' => 'success']);
         } else {
             echo json_encode(['status' => 'error', 'message' => 'Database update failed']);
@@ -2920,6 +2999,49 @@ Heartifact
         }
     }
 
+    public function getStudioAvailability() {
+        header('Content-Type: application/json');
+        
+        $studioId = isset($_GET['studio_id']) ? (int)$_GET['studio_id'] : 0;
+        if (!$studioId) {
+            echo json_encode(['status' => 'error', 'message' => 'Missing studio ID']);
+            return;
+        }
+
+        try {
+            $stmt = $this->db->prepare("
+                SELECT cb.id, cb.shoot_date, cb.shoot_time, cb.package_id, sp.duration as package_duration
+                FROM client_bookings cb
+                LEFT JOIN studio_packages sp ON cb.package_id = sp.id
+                WHERE cb.studio_id = ? 
+                AND cb.status != 'CANCELLED'
+            ");
+            $stmt->execute([$studioId]);
+            $bookings = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            echo json_encode([
+                'status' => 'success',
+                'bookings' => $bookings
+            ]);
+        } catch (\PDOException $e) {
+            echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
+        }
+    }
+
+    private function parseDurationToMinutes($durationStr) {
+        $durationStr = strtolower(trim($durationStr));
+        if (strpos($durationStr, 'hour') !== false) {
+            preg_match('/([\d\.]+)/', $durationStr, $matches);
+            $hours = !empty($matches[1]) ? (float)$matches[1] : 1.0;
+            return (int)($hours * 60);
+        } elseif (strpos($durationStr, 'min') !== false) {
+            preg_match('/([\d\.]+)/', $durationStr, $matches);
+            $mins = !empty($matches[1]) ? (float)$matches[1] : 60.0;
+            return (int)$mins;
+        }
+        return 60; // default 1 hour
+    }
+
     public function getClientSessionInfo() {
         header('Content-Type: application/json');
         if (session_status() === PHP_SESSION_NONE) session_start();
@@ -2974,6 +3096,86 @@ Heartifact
             return;
         }
 
+        // Validate 24-hour notice (prevent past or same-day bookings)
+        $today = new \DateTime('now', new \DateTimeZone('Asia/Manila'));
+        $todayStr = $today->format('Y-m-d');
+        
+        if (strtotime($shootDate) <= strtotime($todayStr)) {
+            echo json_encode(['status' => 'error', 'message' => 'Studio requires 24-hour advance booking notice.']);
+            return;
+        }
+
+        // Fetch package duration
+        $pkgStmt = $this->db->prepare("SELECT duration FROM studio_packages WHERE id = ?");
+        $pkgStmt->execute([$packageId]);
+        $pkgDurationStr = $pkgStmt->fetchColumn() ?: '1 hour';
+        $pkgDurationMin = $this->parseDurationToMinutes($pkgDurationStr);
+
+        // Convert selected start time to minutes from midnight
+        $timeParts = explode(':', $shootTime);
+        $startMin = (int)$timeParts[0] * 60 + (int)($timeParts[1] ?? 0);
+        $endMin = $startMin + $pkgDurationMin;
+
+        // Fetch studio opening hours from entities table
+        $stmtStudio = $this->db->prepare("SELECT opening_hours FROM entities WHERE id = ?");
+        $stmtStudio->execute([$studioId]);
+        $openingHoursRaw = $stmtStudio->fetchColumn();
+        
+        $openingHours = json_decode($openingHoursRaw, true) ?: [
+            'days' => [1,2,3,4,5],
+            'start' => '09:00',
+            'end' => '18:00'
+        ];
+        
+        // Parse opening hours to minutes from midnight
+        $startParts = explode(':', $openingHours['start']);
+        $endParts = explode(':', $openingHours['end']);
+        $operatingStartMin = (int)$startParts[0] * 60 + (int)($startParts[1] ?? 0);
+        $operatingEndMin = (int)$endParts[0] * 60 + (int)($endParts[1] ?? 0);
+
+        // Check if selected slot fits within studio's actual operating hours
+        if ($startMin < $operatingStartMin || $endMin > $operatingEndMin) {
+            $startDisplay = date("g:i A", strtotime($openingHours['start']));
+            $endDisplay = date("g:i A", strtotime($openingHours['end']));
+            echo json_encode([
+                'status' => 'error', 
+                'message' => "Selected time falls outside of operating hours ($startDisplay - $endDisplay)."
+            ]);
+            return;
+        }
+
+        // Fetch active bookings on that date to check overlap
+        $stmtBookings = $this->db->prepare("
+            SELECT cb.id, cb.shoot_time, sp.duration 
+            FROM client_bookings cb
+            LEFT JOIN studio_packages sp ON cb.package_id = sp.id
+            WHERE cb.studio_id = ? 
+            AND cb.shoot_date = ? 
+            AND cb.status != 'CANCELLED'
+        ");
+        $stmtBookings->execute([$studioId, $shootDate]);
+        $activeBookings = $stmtBookings->fetchAll(PDO::FETCH_ASSOC);
+
+        foreach ($activeBookings as $ab) {
+            $abTime = $ab['shoot_time'];
+            if ($abTime === '00:00:00') {
+                // Manually blocked day
+                echo json_encode(['status' => 'error', 'message' => 'This date has been blocked by the studio.']);
+                return;
+            }
+
+            $abParts = explode(':', $abTime);
+            $abStartMin = (int)$abParts[0] * 60 + (int)($abParts[1] ?? 0);
+            $abDurationStr = $ab['duration'] ?: '1 hour';
+            $abDurationMin = $this->parseDurationToMinutes($abDurationStr);
+            $abEndMin = $abStartMin + $abDurationMin;
+
+            if ($startMin < $abEndMin && $abStartMin < $endMin) {
+                echo json_encode(['status' => 'error', 'message' => 'This slot was just taken']);
+                return;
+            }
+        }
+
         // Calculate amount to pay now
         $amountToPay = 1000.00; // Default downpayment
         if ($paymentType === 'partial') {
@@ -3013,6 +3215,9 @@ Heartifact
                 $termsAgreed, $amountToPay, $paymentType, $notes
             ]);
             $bookingId = $this->db->lastInsertId();
+
+            require_once __DIR__ . '/../Models/SessionReminderModel.php';
+            (new \App\Models\SessionReminderModel($this->db))->applyLateBookingGuard((int) $bookingId);
 
             // Create PayMongo Checkout Session
             $secretKey = $creds['secret_key'];
@@ -3306,9 +3511,21 @@ HTML;
         try {
             $bio = $_POST['bio'] ?? '';
             $address = $_POST['address'] ?? '';
-            $openingHours = $_POST['opening_hours'] ?? '';
             $categories = $_POST['categories'] ?? '';
-            $existingGallery = $_POST['existing_gallery'] ?? [];
+
+            require_once __DIR__ . '/../Models/GalleryModel.php';
+            $galleryModel = new \App\Models\GalleryModel($this->db);
+            $galleryModel->ensureTables();
+
+            // Handle operating hours as JSON
+            $operatingDays = $_POST['operating_days'] ?? [1,2,3,4,5];
+            $openingTime = $_POST['opening_time'] ?? '09:00';
+            $closingTime = $_POST['closing_time'] ?? '18:00';
+            $openingHours = json_encode([
+                'days' => array_map('intval', $operatingDays),
+                'start' => $openingTime,
+                'end' => $closingTime
+            ]);
 
             // Handle Profile Picture Upload
             $pfpPath = null;
@@ -3322,11 +3539,12 @@ HTML;
                 $coverPath = $this->handleFileUpload($_FILES['cover_photo'], 'covers');
             }
 
-            // Handle Gallery Uploads
-            $galleryPaths = $existingGallery;
+            // Handle Gallery Uploads → studio_gallery table
+            $newGalleryPaths = [];
             if (isset($_FILES['portfolio_gallery'])) {
                 $files = $_FILES['portfolio_gallery'];
-                for ($i = 0; $i < count($files['name']); $i++) {
+                $fileCount = is_array($files['name']) ? count($files['name']) : 0;
+                for ($i = 0; $i < $fileCount; $i++) {
                     if ($files['error'][$i] === UPLOAD_ERR_OK) {
                         $fileData = [
                             'name' => $files['name'][$i],
@@ -3336,9 +3554,14 @@ HTML;
                             'size' => $files['size'][$i]
                         ];
                         $path = $this->handleFileUpload($fileData, 'gallery');
-                        if ($path) $galleryPaths[] = $path;
+                        if ($path) {
+                            $newGalleryPaths[] = $path;
+                        }
                     }
                 }
+            }
+            if (!empty($newGalleryPaths)) {
+                $galleryModel->addManualImages($entityId, $newGalleryPaths);
             }
 
             // Update Database
@@ -3346,13 +3569,13 @@ HTML;
                     bio = ?, 
                     address = ?, 
                     opening_hours = ?, 
-                    categories = ?, 
-                    portfolio_gallery = ?";
+                    categories = ?";
             
-            $params = [$bio, $address, $openingHours, $categories, json_encode($galleryPaths)];
+            $params = [$bio, $address, $openingHours, $categories];
 
             if ($pfpPath) {
-                $sql .= ", profile_picture = ?";
+                $sql .= ", profile_picture = ?, studio_logo_url = ?";
+                $params[] = $pfpPath;
                 $params[] = $pfpPath;
             }
             if ($coverPath) {
@@ -3366,7 +3589,15 @@ HTML;
             $stmt = $this->db->prepare($sql);
             $stmt->execute($params);
 
-            echo json_encode(['status' => 'success', 'message' => 'Profile updated']);
+            $galleryModel->syncPortfolioGalleryJson($entityId);
+
+            $response = ['status' => 'success', 'message' => 'Profile updated'];
+            if ($pfpPath) {
+                $response['studio_logo_url'] = $pfpPath . '?v=' . time();
+                $response['profile_picture'] = $pfpPath . '?v=' . time();
+            }
+
+            echo json_encode($response);
 
         } catch (Exception $e) {
             echo json_encode(['status' => 'error', 'message' => $e->getMessage()]);
@@ -3386,6 +3617,38 @@ HTML;
         }
         return null;
     }
+
+    /**
+     * DELETE /api/gallery/:id — Remove a Visual Gallery image (DB row + physical file).
+     */
+    public function deleteGalleryImage(int $galleryId)
+    {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
+            return;
+        }
+
+        $entityId = $this->getActiveEntityId();
+        if (!$entityId) {
+            echo json_encode(['status' => 'error', 'message' => 'Studio not found']);
+            return;
+        }
+
+        require_once __DIR__ . '/../Models/GalleryModel.php';
+        $galleryModel = new \App\Models\GalleryModel($this->db);
+
+        if (!$galleryModel->deleteImage($galleryId, $entityId)) {
+            echo json_encode(['status' => 'error', 'message' => 'Gallery image not found']);
+            return;
+        }
+
+        echo json_encode(['status' => 'success']);
+    }
+
     public function marketplaceOrders()
     {
         if (session_status() === PHP_SESSION_NONE)
@@ -3427,4 +3690,51 @@ HTML;
 
         require_once __DIR__ . '/../Views/studio/orders.php';
     }
+
+    public function updatePortfolioConsent() {
+        header('Content-Type: application/json');
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
+            return;
+        }
+
+        // Allow if owner OR if they have bookings_access permission
+        $isOwner = $_SESSION['is_studio_owner'] ?? false;
+        $permissions = $_SESSION['permissions'] ?? [];
+        if (!$isOwner && !($permissions['bookings_access'] ?? false)) {
+            echo json_encode(['status' => 'error', 'message' => 'Access denied']);
+            return;
+        }
+
+        $bookingId = filter_input(INPUT_POST, 'booking_id', FILTER_VALIDATE_INT);
+        $consent = trim($_POST['portfolio_consent'] ?? '');
+        $constraints = trim($_POST['portfolio_constraints'] ?? '');
+
+        if (!$bookingId || !in_array($consent, ['Granted', 'Restricted', 'Denied'], true)) {
+            echo json_encode(['status' => 'error', 'message' => 'Invalid inputs']);
+            return;
+        }
+
+        try {
+            $this->db->beginTransaction();
+
+            // Update client_bookings
+            $stmt1 = $this->db->prepare("UPDATE client_bookings SET portfolio_consent = ?, portfolio_constraints = ?, updated_at = NOW() WHERE id = ?");
+            $stmt1->execute([$consent, $constraints ?: null, $bookingId]);
+
+            // Update bookings
+            $stmt2 = $this->db->prepare("UPDATE bookings SET portfolio_consent = ?, portfolio_constraints = ? WHERE id = ?");
+            $stmt2->execute([$consent, $constraints ?: null, $bookingId]);
+
+            $this->db->commit();
+            echo json_encode(['status' => 'success']);
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            echo json_encode(['status' => 'error', 'message' => 'Database error: ' . $e->getMessage()]);
+        }
+    }
 }
+

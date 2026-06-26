@@ -39,7 +39,7 @@
             align-items: center;
             position: sticky;
             top: 0;
-            z-index: 100;
+            z-index: 500;
         }
 
         .navbar-left { display: flex; align-items: center; gap: 40px; flex: 1; }
@@ -287,6 +287,7 @@
         </form>
         </div>
         <div class="navbar-right">
+            <?php $notifRole = 'customer'; $notifTitle = 'Your Notifications'; $enableToasts = false; require __DIR__ . '/../partials/notification_bell.php'; ?>
             <a href="/current-system/bookings" class="nav-link">My Bookings</a>
             <a href="/current-system/chats" class="nav-link">Chats</a>
             <a href="/current-system/jobs" class="nav-link">Job Marketplace</a>

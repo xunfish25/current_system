@@ -13,7 +13,7 @@
             font-family: 'Inter', sans-serif;
             background-color: #0a0a0a;
             color: #f0f0f0;
-            height: 100vh;
+            min-height: 100vh;
             display: flex;
             justify-content: center;
             align-items: center;

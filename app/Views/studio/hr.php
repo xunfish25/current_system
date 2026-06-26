@@ -5,43 +5,34 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>HR & Staffing | My Studio</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/current-system/public/css/global.css">
     <style>
-        body { background-color: #0d1117; color: #c9d1d9; font-family: 'Inter', sans-serif; margin: 0; padding: 0; }
-        .header { background-color: #161b22; padding: 20px 40px; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; }
-        .header h1 { margin: 0; font-size: 20px; font-weight: 600; }
-        .header a { color: #58a6ff; text-decoration: none; font-size: 14px; }
+        .header h1 { margin: 0; font-size: var(--font-size-xl); font-weight: 600; }
+        .header a { color: var(--accent-blue); text-decoration: none; font-size: var(--font-size-sm); }
         .header a:hover { text-decoration: underline; }
-        .container { max-width: 1200px; margin: 40px auto; padding: 0 20px; display: flex; gap: 30px; }
-        .col-left { flex: 1; }
-        .col-right { flex: 2; }
-        .panel { background-color: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; margin-bottom: 20px; }
-        .panel h2 { margin-top: 0; font-size: 18px; border-bottom: 1px solid #30363d; padding-bottom: 10px; margin-bottom: 20px; }
+        .panel h2 { margin-top: 0; font-size: var(--font-size-lg); border-bottom: 1px solid var(--border-color); padding-bottom: var(--spacing-sm); margin-bottom: var(--spacing-md); }
         
-        .form-group { margin-bottom: 15px; }
-        .form-group label { display: block; margin-bottom: 5px; font-size: 14px; color: #8b949e; }
-        .form-group input, .form-group textarea { width: 100%; box-sizing: border-box; padding: 10px; background-color: #0d1117; border: 1px solid #30363d; color: #c9d1d9; border-radius: 6px; font-family: inherit; }
-        .form-group textarea { resize: vertical; min-height: 100px; }
-        .btn { background-color: #238636; color: white; border: none; padding: 10px 15px; border-radius: 6px; cursor: pointer; font-weight: 600; width: 100%; transition: 0.2s; }
+        .btn { background-color: var(--success); color: white; border: none; padding: 0.625rem 0.9375rem; border-radius: var(--radius-md); cursor: pointer; font-weight: 600; width: 100%; transition: var(--transition-base); }
         .btn:hover { background-color: #2ea043; }
 
         /* Multi-section form styles */
         .form-section {
             background: rgba(255, 255, 255, 0.02);
-            border: 1px solid #30363d;
-            border-radius: 8px;
-            padding: 20px;
-            margin-bottom: 20px;
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: var(--spacing-md);
+            margin-bottom: var(--spacing-md);
         }
         .form-section legend {
-            font-size: 14px;
+            font-size: var(--font-size-sm);
             font-weight: 600;
-            color: #58a6ff;
-            padding: 0 10px;
-            background: #161b22;
+            color: var(--accent-blue);
+            padding: 0 0.625rem;
+            background: var(--bg-tertiary);
         }
         .form-row {
             display: flex;
-            gap: 15px;
+            gap: var(--spacing-md);
             flex-wrap: wrap;
         }
         .form-group.half { flex: 1 1 48%; }
@@ -49,49 +40,45 @@
         .form-group.quarter { flex: 1 1 22%; }
         .form-group select[multiple] { overflow-y: auto; }
 
-        table { width: 100%; border-collapse: collapse; font-size: 14px; }
-        th, td { text-align: left; padding: 12px; border-bottom: 1px solid #30363d; }
-        th { color: #8b949e; font-weight: 600; }
-        .badge { display: inline-block; padding: 4px 8px; border-radius: 12px; font-size: 12px; font-weight: 600; }
-        .badge-open { background-color: #2ea043; color: white; }
-        .badge-closed { background-color: #da3633; color: white; }
-        .badge-pending { background-color: #d29922; color: white; }
-        .badge-hired { background-color: #2ea043; color: white; }
+        .badge-open { background-color: var(--success); color: white; }
+        .badge-closed { background-color: var(--danger); color: white; }
+        .badge-pending { background-color: var(--warning); color: white; }
+        .badge-hired { background-color: var(--success); color: white; }
         .badge-interview { background-color: #0369a1; color: white; }
         .badge-invited { background-color: #7c3aed; color: white; }
         .badge-interviewing { background-color: #0891b2; color: white; }
 
-        .btn-sm { padding: 4px 8px; font-size: 12px; border-radius: 4px; border: none; cursor: pointer; font-weight: 600; text-decoration: none; display: inline-block; }
-        .btn-hire { background-color: #238636; color: white; }
+        .btn-sm { padding: 0.25rem 0.5rem; font-size: var(--font-size-xs); border-radius: var(--radius-sm); border: none; cursor: pointer; font-weight: 600; text-decoration: none; display: inline-block; }
+        .btn-hire { background-color: var(--success); color: white; }
         .btn-hire:hover { background-color: #2ea043; }
-        .btn-view { background-color: #21262d; border: 1px solid #363f4a; color: #c9d1d9; }
-        .btn-view:hover { background-color: #30363d; }
-        .hidden { display: none; }
-        .block { display: block; }
-        .toast { position: fixed; bottom: 20px; right: 20px; background-color: #2ea043; color: white; padding: 15px 25px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); transform: translateY(100px); opacity: 0; transition: all 0.3s ease; z-index: 1000; }
+        .btn-view { background-color: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-secondary); }
+        .btn-view:hover { background-color: var(--bg-glass); }
+        
+        .toast { position: fixed; bottom: var(--spacing-lg); right: var(--spacing-lg); background-color: var(--success); color: white; padding: var(--spacing-md) var(--spacing-xl); border-radius: var(--radius-lg); box-shadow: 0 4px 12px rgba(0,0,0,0.5); transform: translateY(100px); opacity: 0; transition: all var(--transition-slow); z-index: 1000; }
         .toast.show { transform: translateY(0); opacity: 1; }
     </style>
 </head>
-<body>
+<body class="viewport-full">
 
-    <div class="header">
-        <div style="display: flex; align-items: center; gap: 15px;">
+    <div class="viewport-header">
+        <div class="flex flex-center flex-gap-md">
             <h1>HR & Staffing Management</h1>
             <span class="badge badge-open"><?= isset($entityData['jobs']) ? count($entityData['jobs']) : 0 ?> Active Postings</span>
         </div>
-        <div style="display: flex; align-items: center; gap: 20px;">
+        <div class="flex flex-center flex-gap-lg">
             <a href="/current-system/studio/dashboard">&larr; Back to Dashboard</a>
-            <button id="headerCreateBtn" class="btn" style="width: auto; background-color: #10b981;" onclick="showJobForm()">+ Create New Job</button>
+            <button id="headerCreateBtn" class="btn" style="width: auto; background-color: var(--accent-primary);" onclick="showJobForm()">+ Create New Job</button>
         </div>
     </div>
 
     <div id="toast" class="toast">Job posted successfully!</div>
 
-    <div class="container block" id="hr-dashboard">
+    <div class="viewport-content" id="hr-dashboard">
         <div style="width: 100%;">
             <div class="panel">
                 <h2>Active Postings</h2>
-                <table>
+                <div class="table-container">
+                <table class="responsive">
                     <thead>
                         <tr>
                             <th>Job Title</th>
@@ -151,19 +138,21 @@
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>
-                                <td colspan="5" style="text-align: center; padding: 60px 20px;">
-                                    <div style="color: #8b949e; font-size: 16px;">No active job postings found. Start by creating one!</div>
+                                <td colspan="5" class="text-center" style="padding: 3.75rem 1.25rem;">
+                                    <div class="text-muted" style="font-size: var(--font-size-base);">No active job postings found. Start by creating one!</div>
                                 </td>
                             </tr>
                         <?php endif; ?>
                     </tbody>
                 </table>
+                </div>
             </div>
 
             <div class="panel">
                 <div class="applications-section">
                     <h2>Job Applications</h2>
-                    <table>
+                    <div class="table-container">
+                    <table class="responsive">
                         <thead>
                             <tr>
                                 <th>Candidate</th>
@@ -227,18 +216,20 @@
                                 </tr>
                             <?php endforeach; ?>
                         <?php else: ?>
-                            <tr><td colspan="5" style="text-align: center; color: #8b949e; padding: 20px;">No applications yet.</td></tr>
+                            <tr><td colspan="5" class="text-center text-muted" style="padding: 1.25rem;">No applications yet.</td></tr>
                         <?php endif; ?>
                     </tbody>
                     </table>
+                    </div>
                 </div>
             </div>
 
             <!-- Employee List Section -->
-            <div class="panel" style="margin-top: 30px;">
+            <div class="panel" style="margin-top: var(--spacing-xl);">
                 <h2>Employee List</h2>
                 <div class="employee-section">
-                    <table>
+                    <div class="table-container">
+                    <table class="responsive">
                         <thead>
                             <tr>
                                 <th>Name</th>
@@ -265,18 +256,19 @@
                                 </tr>
                             <?php endforeach; ?>
                         <?php else: ?>
-                            <tr><td colspan="5" style="text-align: center; color: #8b949e; padding: 20px;">No employees yet. Hire candidates from the applications above.</td></tr>
+                            <tr><td colspan="5" class="text-center text-muted" style="padding: 1.25rem;">No employees yet. Hire candidates from the applications above.</td></tr>
                         <?php endif; ?>
                     </tbody>
                     </table>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
 
-    <div class="container" id="job-form" style="display: none;">
-        <div style="width: 100%; max-width: 900px; margin: 0 auto;">
-            <button class="btn btn-view" style="width: auto; margin-bottom: 20px;" onclick="showDashboard()">&larr; Back to HR Dashboard</button>
+    <div class="viewport-content" id="job-form" style="display: none;">
+        <div style="width: 100%; max-width: 90vw; margin: 0 auto;">
+            <button class="btn btn-view" style="width: auto; margin-bottom: var(--spacing-lg);" onclick="showDashboard()">&larr; Back to HR Dashboard</button>
             <div class="panel">
                 <h2 id="jobFormTitle">Post a New Job</h2>
                 <form id="jobCreateForm" class="grid-form">

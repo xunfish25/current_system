@@ -5,58 +5,55 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Booking & Pipeline Management | <?= htmlspecialchars($entity['name']) ?></title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/current-system/public/css/global.css">
     <style>
         :root { --accent: #10b981; }
-        body { background-color: #050505; color: #f0f0f0; font-family: 'Inter', sans-serif; margin: 0; padding: 0; }
-        .header { background: rgba(22, 22, 26, 0.85); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(255, 255, 255, 0.1); padding: 20px 40px; display: flex; justify-content: space-between; align-items: center; }
-        .header h1 { margin: 0; font-size: 20px; font-weight: 600; }
-        .header a { color: #10b981; text-decoration: none; font-size: 14px; }
+        .header h1 { margin: 0; font-size: var(--font-size-xl); font-weight: 600; }
+        .header a { color: var(--accent-primary); text-decoration: none; font-size: var(--font-size-sm); }
         .header a:hover { text-decoration: underline; }
         
-        .container { max-width: 1400px; margin: 40px auto; padding: 0 20px; }
-        .section-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
-        .section-header h2 { margin: 0; font-size: 20px; color: #ffffff; }
+        .section-header h2 { margin: 0; font-size: var(--font-size-xl); color: var(--text-primary); }
 
         .glass-panel { 
-            background: rgba(22, 27, 34, 0.6); 
+            background: var(--bg-glass); 
             backdrop-filter: blur(10px); 
-            border: 1px solid rgba(255, 255, 255, 0.1); 
-            border-radius: 12px; 
-            padding: 20px; 
-            margin-bottom: 30px; 
+            border: 1px solid var(--border-color); 
+            border-radius: var(--radius-lg); 
+            padding: var(--spacing-md); 
+            margin-bottom: var(--spacing-xl); 
         }
 
-        .btn { background-color: #10b981; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; transition: background 0.2s;}
-        .btn:hover { background-color: #059669; }
-        .btn-outline { background: transparent; border: 1px solid #10b981; color: #10b981; }
+        .btn { background-color: var(--accent-primary); color: white; border: none; padding: 0.5rem 1rem; border-radius: var(--radius-md); cursor: pointer; font-weight: 600; font-size: var(--font-size-sm); transition: background var(--transition-base);}
+        .btn:hover { background-color: var(--accent-secondary); }
+        .btn-outline { background: transparent; border: 1px solid var(--accent-primary); color: var(--accent-primary); }
 
         /* View Toggle */
-        .view-toggle { display: flex; background: rgba(255,255,255,0.05); padding: 4px; border-radius: 8px; gap: 4px; }
-        .toggle-btn { padding: 6px 16px; border-radius: 6px; border: none; background: transparent; color: #8b949e; cursor: pointer; font-weight: 600; font-size: 12px; transition: all 0.2s; }
-        .toggle-btn.active { background: #10b981; color: #fff; }
+        .view-toggle { display: flex; background: rgba(255,255,255,0.05); padding: 0.25rem; border-radius: var(--radius-md); gap: 0.25rem; }
+        .toggle-btn { padding: 0.375rem 1rem; border-radius: var(--radius-sm); border: none; background: transparent; color: var(--text-muted); cursor: pointer; font-weight: 600; font-size: var(--font-size-xs); transition: all var(--transition-base); }
+        .toggle-btn.active { background: var(--accent-primary); color: #fff; }
 
         /* Pipeline */
-        .pipeline { display: flex; gap: 20px; overflow-x: auto; padding: 10px 0; }
-        .pipeline-stage { flex: 1; min-width: 250px; background: rgba(255,255,255,0.02); border-radius: 8px; padding: 15px; border: 1px solid rgba(255,255,255,0.05); }
-        .pipeline-stage h3 { margin: 0 0 15px 0; font-size: 14px; text-transform: uppercase; color: #8b949e; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px; }
-        .booking-card { background: rgba(22, 27, 34, 0.8); border-radius: 6px; padding: 12px; margin-bottom: 10px; border-left: 3px solid #10b981; border: 1px solid rgba(255,255,255,0.05); }
-        .booking-card h4 { margin: 0 0 5px 0; font-size: 13px; color: #ffffff; }
-        .booking-card p { margin: 0; font-size: 11px; color: #8b949e; }
+        .pipeline { display: flex; gap: var(--spacing-md); overflow-x: auto; padding: var(--spacing-sm) 0; }
+        .pipeline-stage { flex: 1; min-width: 250px; background: rgba(255,255,255,0.02); border-radius: var(--radius-md); padding: var(--spacing-md); border: 1px solid rgba(255,255,255,0.05); }
+        .pipeline-stage h3 { margin: 0 0 var(--spacing-md) 0; font-size: var(--font-size-sm); text-transform: uppercase; color: var(--text-muted); border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: var(--spacing-sm); }
+        .booking-card { background: var(--bg-glass); border-radius: var(--radius-md); padding: var(--spacing-md); margin-bottom: var(--spacing-md); border-left: 3px solid var(--accent-primary); border: 1px solid rgba(255,255,255,0.05); }
+        .booking-card h4 { margin: 0 0 0.3125rem 0; font-size: var(--font-size-sm); color: var(--text-primary); }
+        .booking-card p { margin: 0; font-size: var(--font-size-xs); color: var(--text-muted); }
 
         /* Custom Calendar Styles */
-        .custom-calendar { background: rgba(13, 17, 23, 0.6); border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.1); padding: 20px; }
-        .cal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+        .custom-calendar { background: var(--bg-secondary); border-radius: var(--radius-lg); border: 1px solid var(--border-color); padding: var(--spacing-md); }
+        .cal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--spacing-md); }
         .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.1); }
-        .cal-day-label { background: rgba(22, 27, 34, 0.8); padding: 10px; text-align: center; font-size: 12px; font-weight: 600; color: #8b949e; }
-        .cal-cell { background: #0d1117; min-height: 100px; padding: 5px; position: relative; }
+        .cal-day-label { background: var(--bg-glass); padding: var(--spacing-sm); text-align: center; font-size: var(--font-size-xs); font-weight: 600; color: var(--text-muted); }
+        .cal-cell { background: var(--bg-secondary); min-height: 100px; padding: 0.3125rem; position: relative; }
         .cal-cell.today { background: rgba(16, 185, 129, 0.05); }
         .cal-cell.other-month { opacity: 0.3; }
-        .cal-date { font-size: 12px; color: #8b949e; margin-bottom: 5px; }
+        .cal-date { font-size: var(--font-size-xs); color: var(--text-muted); margin-bottom: 0.3125rem; }
         .cal-event { 
-            font-size: 10px; 
-            padding: 4px 6px; 
-            border-radius: 3px; 
-            margin-bottom: 2px; 
+            font-size: var(--font-size-xs); 
+            padding: 0.25rem 0.375rem; 
+            border-radius: 0.1875rem; 
+            margin-bottom: 0.125rem; 
             white-space: nowrap; 
             overflow: hidden; 
             text-overflow: ellipsis;
@@ -66,32 +63,16 @@
         .cal-event.confirmed { background: #065f46; color: #34d399; border-left: 2px solid #34d399; }
         .cal-event.progress { background: #1e3a8a; color: #60a5fa; border-left: 2px solid #60a5fa; }
 
-        /* Table Styles */
-        table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 12px; text-align: left; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
-        th { background: rgba(255, 255, 255, 0.05); font-weight: 600; color: #ffffff; font-size: 13px; }
-        td { color: #c9d1d9; font-size: 13px; }
-
-        /* Modal */
-        .modal { display: none; position: fixed; z-index: 2000; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); backdrop-filter: blur(4px); }
-        .modal-content { background: #0d1117; margin: 5% auto; width: 90%; max-width: 500px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.1); overflow: hidden; }
-        .modal-header { padding: 20px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center; }
-        .modal-body { padding: 20px; }
-        .modal-footer { padding: 15px 20px; background: rgba(255,255,255,0.02); display: flex; justify-content: flex-end; gap: 10px; }
-        .form-group { margin-bottom: 15px; }
-        .form-group label { display: block; margin-bottom: 5px; font-size: 13px; color: #8b949e; }
-        .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 10px; background: #050505; border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; color: #fff; font-size: 14px; }
-
         .hidden { display: none !important; }
     </style>
 </head>
-<body>
-    <div class="header">
+<body class="viewport-full">
+    <div class="viewport-header">
         <h1><?= htmlspecialchars($entity['name']) ?> | Operations</h1>
         <a href="/current-system/studio/dashboard">← Dashboard</a>
     </div>
 
-    <div class="container">
+    <div class="viewport-content">
         <div class="section-header">
             <div style="display: flex; align-items: center; gap: 20px;">
                 <h2>Booking Pipeline</h2>
@@ -121,14 +102,53 @@
                 ?>
                 <div class="pipeline-stage">
                     <h3><?= $stage ?> <span style="float: right; opacity: 0.5; font-size: 11px;"><?= count($stageBookings) ?></span></h3>
-                    <?php foreach($stageBookings as $b): $s = strtoupper($b['status']); ?>
-                        <div class="booking-card" style="border-left: 3px solid <?= $b['payment_status'] === 'paid' ? '#10b981' : '#f59e0b' ?>; cursor: pointer; position: relative; padding: 15px; margin-bottom: 15px;" onclick='showBookingDetails(<?= htmlspecialchars(json_encode($b), ENT_QUOTES, 'UTF-8') ?>)'>
+                    <?php foreach($stageBookings as $b): 
+                        $s = strtoupper($b['status']);
+                        // Trust granular statuses set by the PayMongo webhook.
+                        // For unconfirmed bookings (INQUIRY), always show Pending —
+                        // reservation_fee is written at creation time, before payment.
+                        $dbPayStatus = $b['payment_status'] ?? 'pending';
+                        $isConfirmedStatus = in_array($s, ['CONFIRMED', 'RESERVED', 'IN_PROGRESS', 'COMPLETED']);
+                        if (in_array($dbPayStatus, ['Downpayment', 'Partial Payment', 'Full Payment', 'failed'])) {
+                            $pStatus = $dbPayStatus;
+                        } elseif ($isConfirmedStatus) {
+                            // Legacy row: confirmed but payment_status not yet granular
+                            $amtPaid = (float)($b['reservation_fee'] ?? 0);
+                            $pkgPrice = (float)($b['package_price'] ?? 0);
+                            if ($pkgPrice > 0 && $amtPaid >= $pkgPrice) {
+                                $pStatus = 'Full Payment';
+                            } elseif ($amtPaid > 1000.00) {
+                                $pStatus = 'Partial Payment';
+                            } else {
+                                $pStatus = 'Downpayment';
+                            }
+                        } else {
+                            $pStatus = 'Pending';
+                        }
+                        $pColor = '#f59e0b'; // default orange/warning
+                        if ($pStatus === 'Full Payment') {
+                            $pColor = '#10b981'; // emerald green
+                        } else if ($pStatus === 'Downpayment' || $pStatus === 'Partial Payment') {
+                            $pColor = '#3b82f6'; // progress blue
+                        }
+                    ?>
+                        <div class="booking-card" style="border-left: 3px solid <?= $pColor ?>; cursor: pointer; position: relative; padding: 15px; margin-bottom: 15px;" onclick='showBookingDetails(<?= htmlspecialchars(json_encode($b), ENT_QUOTES, 'UTF-8') ?>)'>
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                                 <div style="font-size: 9px; color: #8b949e; font-weight: 800;">
                                     <?= $b['client_user_id'] ? 'CLIENT' : 'GUEST' ?>
                                 </div>
-                                <div style="font-size: 9px; color: <?= $b['payment_status'] === 'paid' ? '#10b981' : '#f59e0b' ?>; font-weight: 700;">
-                                    <?= strtoupper($b['payment_status'] ?: 'unpaid') ?>
+                                <?php
+                                $cVal = $b['portfolio_consent'] ?? 'Pending';
+                                $cColor = '#8b949e'; // default grey
+                                if ($cVal === 'Granted') $cColor = '#10b981'; // green
+                                elseif ($cVal === 'Restricted') $cColor = '#fbbf24'; // yellow
+                                elseif ($cVal === 'Denied') $cColor = '#ef4444'; // red
+                                ?>
+                                <div style="font-size: 9px; color: <?= $cColor ?>; font-weight: 700; background: rgba(255,255,255,0.03); padding: 2px 6px; border-radius: 4px; border: 1px solid <?= $cColor ?>44;" title="Portfolio Consent Choice">
+                                    CONSENT: <?= strtoupper($cVal) ?>
+                                </div>
+                                <div style="font-size: 9px; color: <?= $pColor ?>; font-weight: 700;">
+                                    <?= strtoupper(str_replace('_', ' ', $pStatus)) ?>
                                 </div>
                             </div>
                             <div style="font-weight: 700; font-size: 14px; color: #fff; margin-bottom: 2px;"><?= htmlspecialchars($b['client_name']) ?></div>
@@ -142,6 +162,21 @@
                                     📅 <?= date('M j', strtotime($b['shoot_date'])) ?>
                                 </div>
                             </div>
+
+                            <?php
+                            $pkgPriceCard = (float)($b['package_price'] ?? 0);
+                            $amtPaidCard = (float)($b['reservation_fee'] ?? 0);
+                            $balanceCard = $pkgPriceCard - $amtPaidCard;
+                            if (($pStatus === 'Downpayment' || $pStatus === 'Partial Payment') && $balanceCard > 0): ?>
+                                <div style="margin-top: 8px; background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.2); border-radius: 6px; padding: 5px 8px; display: flex; justify-content: space-between; align-items: center;">
+                                    <span style="font-size: 9px; color: #ef4444; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Balance Due</span>
+                                    <span style="font-size: 11px; color: #ef4444; font-weight: 800;">&#8369;<?= number_format($balanceCard, 2) ?></span>
+                                </div>
+                            <?php elseif ($pStatus === 'Full Payment'): ?>
+                                <div style="margin-top: 8px; background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.2); border-radius: 6px; padding: 5px 8px; text-align: center;">
+                                    <span style="font-size: 9px; color: #10b981; font-weight: 700;">&#10003; FULLY PAID</span>
+                                </div>
+                            <?php endif; ?>
 
                             <div style="margin-top: 10px; display: flex; gap: 5px;">
                                 <select style="flex: 2; min-width: 0; font-size: 10px; padding: 4px; background: #111; border: 1px solid #333; color: #fff; border-radius: 4px;" onchange="updateBookingStatus(<?= $b['id'] ?>, this.value); event.stopPropagation();" onclick="event.stopPropagation();">
@@ -191,11 +226,12 @@
             </div>
         </div>
 
-        <div class="section-header" style="margin-top: 40px;">
+        <div class="section-header" style="margin-top: var(--spacing-xl);">
             <h2>Recent History</h2>
         </div>
         <div class="glass-panel" style="padding: 0; overflow: hidden;">
-            <table>
+            <div class="table-container">
+            <table class="responsive">
                 <thead>
                     <tr>
                         <th>Date</th>
@@ -231,14 +267,15 @@
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
 
     <!-- Manual Booking Modal -->
-    <div id="bookingModal" class="modal">
-        <div class="modal-content">
+    <div id="bookingModal" class="modal-overlay">
+        <div class="modal">
             <div class="modal-header">
-                <h3 style="margin: 0; color: #fff;">Manual Booking</h3>
+                <h3 style="margin: 0;">Manual Booking</h3>
                 <span style="cursor: pointer;" onclick="closeModal('bookingModal')">✕</span>
             </div>
             <form id="manualBookingForm">
@@ -279,13 +316,13 @@
     </div>
 
     <!-- Booking Details Modal -->
-    <div id="detailsModal" class="modal">
-        <div class="modal-content" style="max-width: 600px; background: #0d1117;">
+    <div id="detailsModal" class="modal-overlay">
+        <div class="modal modal-large">
             <div class="modal-header">
-                <h3 style="margin: 0; color: #fff;">Shoot Intelligence</h3>
+                <h3 style="margin: 0;">Shoot Intelligence</h3>
                 <span style="cursor: pointer;" onclick="closeModal('detailsModal')">✕</span>
             </div>
-            <div id="detailsContent" class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+            <div id="detailsContent" class="modal-body">
                 <!-- Dynamically populated -->
             </div>
             <div class="modal-footer">
@@ -316,14 +353,45 @@
         function showBookingDetails(b) {
             const content = document.getElementById('detailsContent');
             const shootDate = new Date(b.shoot_date).toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+
+            const packagePrice = parseFloat(b.package_price || 0);
+            const amtPaid = parseFloat(b.reservation_fee || 0);
+            const balance = packagePrice - amtPaid;
+            const payStatus = b.payment_status || 'pending';
+
+            const payStatusColor = payStatus === 'Full Payment' ? '#10b981' :
+                                   (payStatus === 'Downpayment' || payStatus === 'Partial Payment') ? '#3b82f6' : '#f59e0b';
+
+            // Financial breakdown section
+            let financialHtml = '';
+            if (packagePrice > 0) {
+                financialHtml = `
+                    <div style="background: rgba(16,185,129,0.03); padding: 15px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); margin-top: 4px;">
+                        <div style="font-size: 11px; color: #8b949e; text-transform: uppercase; font-weight: 700; margin-bottom: 12px; letter-spacing: 0.5px;">Payment Breakdown</div>
+                        <div style="display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px;">
+                            <span style="color: #8b949e;">Total Package Price</span>
+                            <span style="font-weight: 600; color: #fff;">&#8369;${packagePrice.toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 13px;">
+                            <span style="color: #8b949e;">Amount Collected</span>
+                            <span style="font-weight: 700; color: #10b981;">&#8369;${amtPaid.toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; padding-top: 8px; border-top: 1px dashed rgba(255,255,255,0.08); font-size: 14px;">
+                            <span style="font-weight: 700; color: #fff;">Remaining Balance</span>
+                            <span style="font-weight: 800; color: ${balance > 0 ? '#ef4444' : '#10b981'}; font-size: 16px;">${balance <= 0 ? '&#10003; FULLY PAID' : '&#8369;' + balance.toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
+                        </div>
+                    </div>
+                `;
+            }
             
-            content.innerHTML = `
+            const html = `
                 <div style="display: grid; gap: 20px;">
                     <div style="display: flex; gap: 15px; align-items: center; background: rgba(16, 185, 129, 0.05); padding: 15px; border-radius: 12px; border: 1px solid rgba(16, 185, 129, 0.1);">
                         <div style="font-size: 32px;">👤</div>
                         <div>
                             <div style="font-size: 14px; color: #9ca3af;">Client Name</div>
                             <div style="font-size: 18px; font-weight: 700; color: #fff;">${b.client_name}</div>
+                            ${b.client_user_id ? '<div style="font-size: 11px; color: #10b981; margin-top: 2px;">Registered Client</div>' : '<div style="font-size: 11px; color: #9ca3af; margin-top: 2px;">Guest Booking</div>'}
                         </div>
                     </div>
 
@@ -346,30 +414,123 @@
                     <div style="background: rgba(255,255,255,0.03); padding: 15px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05);">
                         <div style="font-size: 11px; color: #8b949e; text-transform: uppercase; margin-bottom: 5px;">Venue / Logistics Notes</div>
                         <p style="margin: 0; color: #e5e7eb; font-size: 13px; line-height: 1.5;">${b.venue || 'No specific venue or notes provided by client.'}</p>
+                        <div style="background: rgba(255,255,255,0.03); padding: 15px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.05); margin-top: 15px;">
+                        <div style="font-size: 11px; color: #8b949e; text-transform: uppercase; margin-bottom: 10px;">Client Portfolio Consent</div>
+                        ${(() => {
+                            const cv = b.portfolio_consent || 'Pending';
+                            const map = {
+                                'Granted':    { icon: '🟢', color: '#10b981', bg: 'rgba(16, 185, 129, 0.08)', border: 'rgba(16, 185, 129, 0.25)' },
+                                'Restricted': { icon: '🟡', color: '#fbbf24', bg: 'rgba(245, 158, 11, 0.08)', border: 'rgba(245, 158, 11, 0.25)' },
+                                'Denied':     { icon: '🔴', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.08)',  border: 'rgba(239, 68, 68, 0.25)' },
+                                'Pending':    { icon: '⏳', color: '#8b949e', bg: 'rgba(255,255,255,0.03)',   border: 'rgba(255,255,255,0.08)' }
+                            };
+                            const s = map[cv] || map['Pending'];
+                            let html = `
+                                <div style="display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 10px; background: ${s.bg}; border: 1px solid ${s.border};">
+                                    <span style="font-size: 20px;">${s.icon}</span>
+                                    <div>
+                                        <div style="font-size: 15px; font-weight: 700; color: ${s.color};">${cv}</div>
+                                        <div style="font-size: 10px; color: #6b7280; margin-top: 2px;">Set by client · Read-only</div>
+                                    </div>
+                                </div>`;
+                            if (cv === 'Restricted' && b.portfolio_constraints) {
+                                html += `
+                                <div style="margin-top: 10px; padding: 10px; background: rgba(245, 158, 11, 0.04); border: 1px solid rgba(245, 158, 11, 0.12); border-radius: 8px;">
+                                    <div style="font-size: 10px; color: #fbbf24; text-transform: uppercase; font-weight: 700; margin-bottom: 4px;">Client Constraints</div>
+                                    <div style="font-size: 13px; color: #e5e7eb; line-height: 1.5;">${b.portfolio_constraints}</div>
+                                </div>`;
+                            }
+                            return html;
+                        })()}
+                    </div>
                     </div>
 
-                    <div style="border-top: 1px dashed rgba(255,255,255,0.1); padding-top: 20px;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                            <span style="color: #8b949e; font-size: 13px;">Payment Status</span>
-                            <span style="text-transform: uppercase; font-size: 12px; font-weight: 700; color: ${b.payment_status === 'paid' ? '#10b981' : '#f59e0b'};">
-                                ${b.payment_status || 'unpaid'}
-                            </span>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <span style="color: #8b949e; font-size: 13px;">Amount Collected</span>
-                            <span style="font-size: 20px; font-weight: 800; color: #10b981;">&#8369;${parseFloat(b.reservation_fee || 0).toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
-                        </div>
+                    <div style="border-top: 1px dashed rgba(255,255,255,0.1); padding-top: 16px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                        <span style="color: #8b949e; font-size: 13px;">Payment Status</span>
+                        <span style="text-transform: uppercase; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 8px; background: ${payStatusColor}22; color: ${payStatusColor};">${payStatus}</span>
                     </div>
+
+                    ${financialHtml}
 
                     ${b.receipt_url ? `
                         <a href="${b.receipt_url}" target="_blank" style="display: block; text-align: center; padding: 12px; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.2); border-radius: 10px; color: #a78bfa; text-decoration: none; font-weight: 600;">
-                            📄 View Digital Receipt
+                            &#128196; View Digital Receipt
                         </a>
                     ` : ''}
                 </div>
             `;
+            content.innerHTML = html;
+            
+            // Set up active consent state tracker
+            activeConsentVal = b.portfolio_consent || 'Granted';
+
             openModal('detailsModal');
         }
+
+        let activeConsentVal = 'Granted';
+        window.selectConsentOption = function(val) {
+            activeConsentVal = val;
+            
+            // Toggle container for constraints
+            const container = document.getElementById('consentConstraintsContainer');
+            if (container) {
+                container.style.display = val === 'Restricted' ? 'block' : 'none';
+            }
+            
+            // Highlight selected option
+            const options = ['Granted', 'Restricted', 'Denied'];
+            const colors = { Granted: 'var(--accent)', Restricted: '#fbbf24', Denied: '#ef4444' };
+            const bgs = { Granted: 'rgba(16, 185, 129, 0.08)', Restricted: 'rgba(245, 158, 11, 0.08)', Denied: 'rgba(239, 68, 68, 0.08)' };
+            
+            options.forEach(opt => {
+                const el = document.getElementById('btn-consent-' + opt);
+                if (el) {
+                    if (opt === val) {
+                        el.style.borderColor = colors[opt];
+                        el.style.background = bgs[opt];
+                        el.style.color = '#fff';
+                    } else {
+                        el.style.borderColor = 'rgba(255,255,255,0.08)';
+                        el.style.background = 'rgba(255,255,255,0.01)';
+                        el.style.color = '#8b949e';
+                    }
+                }
+            });
+        };
+
+        window.saveConsentSetting = async function(bookingId) {
+            const constraints = document.getElementById('consentConstraintsInput')?.value || '';
+            const btn = document.getElementById('btnSaveConsent');
+            if (!btn) return;
+            
+            btn.disabled = true;
+            btn.textContent = 'Saving...';
+            
+            try {
+                const res = await fetch('/current-system/api/studio/operations/client-booking/update-consent', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: new URLSearchParams({
+                        booking_id: bookingId,
+                        portfolio_consent: activeConsentVal,
+                        portfolio_constraints: constraints
+                    })
+                });
+                const result = await res.json();
+                if (result.status === 'success') {
+                    alert('Consent preference updated successfully!');
+                    location.reload();
+                } else {
+                    alert(result.message || 'Error updating consent.');
+                    btn.disabled = false;
+                    btn.textContent = 'Update Consent Settings';
+                }
+            } catch (e) {
+                alert('Network error while updating consent.');
+                btn.disabled = false;
+                btn.textContent = 'Update Consent Settings';
+            }
+        };
 
         // Data from PHP
         const bookingsData = <?= json_encode($bookings ?: []) ?>;

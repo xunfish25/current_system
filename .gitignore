@@ -1,4 +1,7 @@
 .env
 vendor/
 .vscode/
+.cursor/
 node_modules/
+current-system.zip
+scratch_pg.txt

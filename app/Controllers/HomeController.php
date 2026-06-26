@@ -193,20 +193,47 @@ class HomeController {
         $userId = $_SESSION['user_id'];
         
         try {
+            require_once __DIR__ . '/PayMongoController.php';
+            $payMongo = new PayMongoController($this->db);
+            $payMongo->syncUserPendingBookings((int) $userId);
+
+            // Auto-archive past bookings (move past bookings to completed status if not already completed or cancelled)
+            $this->db->exec("
+                UPDATE client_bookings 
+                SET status = 'COMPLETED', updated_at = NOW() 
+                WHERE shoot_date < CURRENT_DATE() 
+                  AND status NOT IN ('COMPLETED', 'CANCELLED')
+            ");
+
             // Fetch user's bookings with studio and package details
             $stmt = $this->db->prepare("
                 SELECT cb.*, e.name as studio_name, e.profile_picture as studio_logo,
-                       sp.name as package_name
+                       sp.name as package_name, sp.price as package_price
                 FROM client_bookings cb
                 JOIN entities e ON cb.studio_id = e.id
                 LEFT JOIN studio_packages sp ON cb.package_id = sp.id
                 WHERE cb.client_user_id = ?
-                ORDER BY cb.shoot_date DESC, cb.shoot_time DESC
+                ORDER BY cb.shoot_date ASC, cb.shoot_time ASC
             ");
             $stmt->execute([$userId]);
             $bookings = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-            // Load the view
+            // Fetch user's payment transactions
+            $stmtTx = $this->db->prepare("
+                SELECT fi.*, cb.shoot_type, cb.payment_type, cb.notes, e.name as studio_name
+                FROM finance_income fi
+                JOIN client_bookings cb ON fi.client_booking_id = cb.id
+                JOIN entities e ON fi.entity_id = e.id
+                WHERE cb.client_user_id = ?
+                ORDER BY fi.created_at DESC
+            ");
+            $stmtTx->execute([$userId]);
+            $transactions = $stmtTx->fetchAll(PDO::FETCH_ASSOC);
+
+            require_once __DIR__ . '/../Models/SessionReminderModel.php';
+            $reminderModel = new \App\Models\SessionReminderModel($this->db);
+            $sessionNotifications = $reminderModel->getNotificationsForUser((int) $userId, 'customer', 25);
+
             require_once __DIR__ . '/../Views/home/bookings.php';
         } catch (PDOException $e) {
             error_log("[BOOKINGS_ERROR] " . $e->getMessage());
@@ -252,4 +279,116 @@ class HomeController {
         // Load view
         require_once __DIR__ . '/../Views/home/jobs.php';
     }
+
+    public function viewReceipt() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        if (!isset($_SESSION['user_id'])) {
+            header('Location: /current-system/');
+            exit;
+        }
+
+        $no = $_GET['no'] ?? '';
+        $bookingId = $_GET['booking_id'] ?? '';
+
+        $payment = null;
+        $booking = null;
+
+        if (!empty($no)) {
+            // Fetch by receipt number
+            $stmt = $this->db->prepare("
+                SELECT * FROM finance_income 
+                WHERE receipt_url LIKE ? OR receipt_url = ? 
+                LIMIT 1
+            ");
+            $likeNo = "%no=" . $no;
+            $stmt->execute([$likeNo, $no]);
+            $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if ($payment && !empty($payment['client_booking_id'])) {
+                $bookingId = $payment['client_booking_id'];
+            }
+        }
+
+        if (!empty($bookingId)) {
+            // Fetch booking details
+            $stmt = $this->db->prepare("
+                SELECT cb.*, e.name as studio_name, sp.name as package_name, sp.price as package_price
+                FROM client_bookings cb
+                JOIN entities e ON cb.studio_id = e.id
+                LEFT JOIN studio_packages sp ON cb.package_id = sp.id
+                WHERE cb.id = ? OR cb.paymongo_session_id = ?
+                LIMIT 1
+            ");
+            $stmt->execute([$bookingId, $bookingId]);
+            $booking = $stmt->fetch(PDO::FETCH_ASSOC);
+        }
+
+        if (!$booking) {
+            echo "Receipt or booking not found.";
+            return;
+        }
+
+        // If payment wasn't found by receipt number but we have booking, get the last payment for this booking
+        if (!$payment) {
+            $stmt = $this->db->prepare("
+                SELECT * FROM finance_income 
+                WHERE client_booking_id = ? OR client_booking_id = ? 
+                ORDER BY created_at DESC LIMIT 1
+            ");
+            $stmt->execute([$booking['id'], $booking['paymongo_session_id']]);
+            $payment = $stmt->fetch(PDO::FETCH_ASSOC);
+        }
+
+        // Load the view
+        require_once __DIR__ . '/../Views/home/receipt.php';
+    }
+
+    public function updatePortfolioConsent() {
+        if (session_status() === PHP_SESSION_NONE) session_start();
+        header('Content-Type: application/json');
+        
+        if (!isset($_SESSION['user_id'])) {
+            echo json_encode(['status' => 'error', 'message' => 'Unauthorized']);
+            return;
+        }
+
+        $userId = $_SESSION['user_id'];
+        $bookingId = filter_input(INPUT_POST, 'booking_id', FILTER_VALIDATE_INT);
+        $consent = trim($_POST['portfolio_consent'] ?? '');
+        $constraints = trim($_POST['portfolio_constraints'] ?? '');
+
+        if (!$bookingId || !in_array($consent, ['Granted', 'Restricted', 'Denied'], true)) {
+            echo json_encode(['status' => 'error', 'message' => 'Invalid inputs']);
+            return;
+        }
+
+        try {
+            // Verify ownership
+            $stmt = $this->db->prepare("SELECT id FROM client_bookings WHERE id = ? AND client_user_id = ?");
+            $stmt->execute([$bookingId, $userId]);
+            if (!$stmt->fetch()) {
+                echo json_encode(['status' => 'error', 'message' => 'Booking not found or access denied']);
+                return;
+            }
+
+            $this->db->beginTransaction();
+
+            // Update client_bookings
+            $stmt1 = $this->db->prepare("UPDATE client_bookings SET portfolio_consent = ?, portfolio_constraints = ?, updated_at = NOW() WHERE id = ?");
+            $stmt1->execute([$consent, $constraints ?: null, $bookingId]);
+
+            // Update bookings
+            $stmt2 = $this->db->prepare("UPDATE bookings SET portfolio_consent = ?, portfolio_constraints = ? WHERE id = ?");
+            $stmt2->execute([$consent, $constraints ?: null, $bookingId]);
+
+            $this->db->commit();
+            echo json_encode(['status' => 'success']);
+        } catch (\Exception $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            echo json_encode(['status' => 'error', 'message' => 'Database error: ' . $e->getMessage()]);
+        }
+    }
 }
+

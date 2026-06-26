@@ -4,227 +4,165 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($businessName ?? 'Studio Dashboard') ?> | Heartifact</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/current-system/public/css/global.css">
     <style>
-        body {
-            background-color: #050505;
-            color: #f0f0f0;
-            font-family: 'Inter', sans-serif;
-            margin: 0;
-            padding: 0;
-        }
-
-        .header {
-            background: rgba(22, 22, 26, 0.85);
-            backdrop-filter: blur(12px);
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-            padding: 20px 40px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
-        .header h1 {
-            margin: 0;
-            font-size: 24px;
-            font-weight: 600;
-        }
-
-        .nav-links a {
-            color: #10b981;
-            text-decoration: none;
-            margin-left: 20px;
-            font-size: 14px;
-        }
-
-        .nav-links a:hover {
-            text-decoration: underline;
-        }
-
-        .container {
-            max-width: 1200px;
-            margin: 40px auto;
-            padding: 0 20px;
-        }
-
-        .widget-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-            gap: 20px;
-            margin-bottom: 40px;
-        }
-
         .widget {
-            background: rgba(22, 22, 26, 0.85);
-            backdrop-filter: blur(12px);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 12px;
-            padding: 20px;
             text-align: center;
-            transition: transform 0.2s;
         }
-
-        .widget:hover {
-            transform: translateY(-5px);
-            border-color: #10b981;
-        }
-
         .widget h3 {
-            margin: 0 0 10px 0;
-            color: #9ca3af;
-            font-size: 14px;
+            margin: 0 0 1vh 0;
+            color: var(--text-muted);
+            font-size: var(--font-size-sm);
             text-transform: uppercase;
         }
-
         .widget .value {
-            font-size: 36px;
+            font-size: clamp(28px, 4vh, 36px);
             font-weight: 700;
-            color: #ffffff;
-            margin-bottom: 10px;
+            color: var(--text-primary);
+            margin-bottom: 1vh;
+            font-family: 'Roboto Mono', ui-monospace, monospace;
+            letter-spacing: -0.02em;
         }
-
-        .widget.profit .value { color: #10b981; }
-        .widget.warning .value { color: #f59e0b; }
-
+        .widget.profit .value { color: var(--accent-primary); }
+        .widget.traffic .value { color: #10b981; }
+        .widget.warning .value { color: var(--warning); }
+        .widget .sub-metrics {
+            font-size: var(--font-size-xs);
+            color: var(--text-muted);
+            margin-top: -0.5vh;
+            margin-bottom: 1vh;
+            line-height: 1.5;
+        }
+        .dashboard-metrics-row {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: var(--spacing-md);
+            margin-bottom: var(--spacing-xl);
+        }
+        @media (max-width: 1200px) {
+            .dashboard-metrics-row {
+                grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+            }
+        }
         .widget-btn {
             display: inline-block;
             background: rgba(16, 185, 129, 0.1);
             border: 1px solid rgba(16, 185, 129, 0.3);
-            color: #10b981;
-            padding: 8px 16px;
-            border-radius: 8px;
+            color: var(--accent-primary);
+            padding: 0.5rem 1rem;
+            border-radius: var(--radius-md);
             text-decoration: none;
-            font-size: 12px;
+            font-size: var(--font-size-xs);
             font-weight: 600;
-            transition: all 0.2s;
+            transition: all var(--transition-base);
         }
-
         .widget-btn:hover {
             background: rgba(16, 185, 129, 0.2);
-            border-color: #10b981;
+            border-color: var(--accent-primary);
         }
-
-        .modules-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 30px;
-        }
-
         .module-card {
-            background: rgba(22, 22, 26, 0.85);
-            backdrop-filter: blur(12px);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 12px;
-            padding: 30px;
             display: flex;
             flex-direction: column;
-            transition: transform 0.2s;
         }
-
-        .module-card:hover {
-            transform: translateY(-5px);
-            border-color: #10b981;
-        }
-
         .module-card h2 {
             margin-top: 0;
-            color: #ffffff;
-            font-size: 20px;
+            color: var(--text-primary);
+            font-size: var(--font-size-lg);
         }
-
         .module-card p {
-            color: #9ca3af;
+            color: var(--text-muted);
             line-height: 1.5;
             flex-grow: 1;
         }
-
         .module-card .btn {
             display: block;
             text-align: center;
-            background: #10b981;
-            color: #ffffff;
+            background: var(--accent-primary);
+            color: white;
             text-decoration: none;
-            padding: 12px;
-            border-radius: 8px;
+            padding: 0.75rem;
+            border-radius: var(--radius-md);
             font-weight: 600;
-            margin-top: 20px;
-            transition: background 0.2s;
+            margin-top: var(--spacing-md);
+            transition: background var(--transition-base);
         }
-
         .module-card .btn:hover {
-            background: #059669;
+            background: var(--accent-secondary);
         }
-
         .module-card.locked {
             opacity: 0.5;
             filter: grayscale(100%);
         }
-
         .module-card.locked:hover {
             transform: none;
-            border-color: rgba(255, 255, 255, 0.1);
+            border-color: var(--border-color);
         }
-
         .module-card.locked .btn {
             background: #4b5563;
             color: #9ca3af;
             cursor: not-allowed;
             position: relative;
-            padding-left: 40px;
+            padding-left: 2.5rem;
         }
-
         .module-card.locked .btn:hover {
             background: #4b5563;
         }
-
         .lock-icon {
             position: absolute;
-            left: 12px;
+            left: 0.75rem;
             top: 50%;
             transform: translateY(-50%);
-            width: 16px;
-            height: 16px;
+            width: 1rem;
+            height: 1rem;
             fill: #9ca3af;
         }
-
         .module-icon {
-            font-size: 48px;
-            margin-bottom: 15px;
+            font-size: clamp(32px, 5vh, 48px);
+            margin-bottom: 1vh;
             text-align: center;
         }
-
-        /* ── Badge ── */
         .badge {
-            background: #ef4444;
+            background: var(--error);
             color: #fff;
-            font-size: 10px;
+            font-size: var(--font-size-xs);
             font-weight: 700;
-            padding: 2px 6px;
-            border-radius: 10px;
-            margin-left: 4px;
+            padding: 0.125rem 0.375rem;
+            border-radius: 9999px;
+            margin-left: 0.25rem;
             display: none;
         }
         .badge.show { display: inline-block; }
+        .nav-links a {
+            color: var(--accent-primary);
+            text-decoration: none;
+            margin-left: var(--spacing-md);
+            font-size: var(--font-size-sm);
+        }
+        .nav-links a:hover {
+            text-decoration: underline;
+        }
     </style>
 </head>
-<body>
+<body class="viewport-full">
 
-    <div class="header">
+    <div class="viewport-header">
         <div>
             <h1><?= htmlspecialchars($entity['name']) ?> | Command Center</h1>
             <?php if (isset($userJobTitle)): ?>
-                <div style="font-size: 14px; color: #8b949e; margin-top: 4px;">
+                <div class="text-muted text-small" style="margin-top: 0.25rem;">
                     <?= htmlspecialchars($userJobTitle) ?>
                 </div>
             <?php endif; ?>
         </div>
         <div class="nav-links">
+            <?php $notifRole = 'studio_admin'; require __DIR__ . '/../partials/notification_bell.php'; ?>
             <a href="/current-system/studio/messages">Messages <span id="msgCountBadge" class="badge">0</span></a>
             <a href="/current-system/homepage">Exit to Homepage</a>
         </div>
     </div>
 
-    <div class="container">
+    <div class="viewport-content">
         <?php
         // Check user permissions for each module
         $isOwner = $_SESSION['is_studio_owner'] ?? false;
@@ -256,20 +194,21 @@
         $canAccessRecommendations = $isOwner || ($permissions['recommendations_access'] ?? false);
                 ?>
         
-        <div class="widget-grid">
-            <div class="widget profit">
+        <div class="dashboard-metrics-row">
+            <div class="card widget profit">
                 <h3>Net Profit</h3>
                 <div class="value">₱<?= number_format($netProfit ?? 0, 2) ?></div>
+                <div class="sub-metrics">Current Month Take Home</div>
                 <?php if ($canAccessFinance): ?>
                     <a href="/current-system/studio/finance" class="widget-btn">View Ledgers</a>
                 <?php else: ?>
                     <span class="widget-btn" style="opacity: 0.5; cursor: not-allowed;">Access Restricted</span>
                 <?php endif; ?>
             </div>
-            <div class="widget">
+            <div class="card widget">
                 <h3>Active Bookings</h3>
                 <div class="value"><?= htmlspecialchars($activeBookings) ?></div>
-                <div style="font-size: 11px; color: #8b949e; margin-top: -10px; margin-bottom: 10px;">
+                <div class="sub-metrics">
                     <?= $totalInquiries ?> Inquiries | <?= $totalConfirmed ?> Confirmed
                 </div>
                 <?php if ($canAccessBookings): ?>
@@ -278,7 +217,20 @@
                     <span class="widget-btn" style="opacity: 0.5; cursor: not-allowed;">Access Restricted</span>
                 <?php endif; ?>
             </div>
-            <div class="widget">
+            <div class="card widget traffic">
+                <h3>Studio Traffic</h3>
+                <div class="value"><?= number_format($trafficStats['total_views'] ?? 0) ?> Views</div>
+                <div class="sub-metrics">
+                    <?= number_format($trafficStats['clicks_24h'] ?? 0) ?> Clicks Last 24h
+                    | <?= number_format($trafficStats['package_inquiries'] ?? 0) ?> Package Inquiries
+                </div>
+                <?php if ($canAccessServices): ?>
+                    <a href="/current-system/studio/profile/<?= (int) $entity['id'] ?>" class="widget-btn" target="_blank" rel="noopener">View Public Profile</a>
+                <?php else: ?>
+                    <span class="widget-btn" style="opacity: 0.5; cursor: not-allowed;">Profile Interest</span>
+                <?php endif; ?>
+            </div>
+            <div class="card widget">
                 <h3>Open Jobs</h3>
                 <div class="value"><?= htmlspecialchars($openJobs) ?></div>
                 <?php if ($canAccessHR): ?>
@@ -287,7 +239,7 @@
                     <span class="widget-btn" style="opacity: 0.5; cursor: not-allowed;">Access Restricted</span>
                 <?php endif; ?>
             </div>
-            <div class="widget warning">
+            <div class="card widget warning">
                 <h3>Pending Media Audits</h3>
                 <div class="value"><?= htmlspecialchars($pendingAudits) ?></div>
                 <?php if ($canAccessProduction): ?>
@@ -298,9 +250,9 @@
             </div>
         </div>
 
-        <div class="modules-grid">
+        <div class="grid grid-auto-fit">
             
-            <div class="module-card <?= $canAccessHR ? '' : 'locked' ?>">
+            <div class="card module-card <?= $canAccessHR ? '' : 'locked' ?>">
                 <div class="module-icon">👥</div>
                 <h2>HR & Staffing</h2>
                 <p>Post job openings for Lead Photographers, Photo Editors, and Marketing Officers. Review applicants, schedule interviews, and assign roles using our granular access control system.</p>
@@ -316,7 +268,7 @@
                 <?php endif; ?>
             </div>
             
-            <div class="module-card <?= $canAccessFinance ? '' : 'locked' ?>">
+            <div class="card module-card <?= $canAccessFinance ? '' : 'locked' ?>">
                 <div class="module-icon">💰</div>
                 <h2>Financial Management</h2>
                 <p>Record all financial transactions (Income, OPEX, CAPEX, Investments). Automate invoice and receipt generation for your customers.</p>
@@ -333,14 +285,14 @@
             </div>
             
             <!-- Messages Module -->
-            <div class="module-card">
+            <div class="card module-card">
                 <div class="module-icon">💬</div>
                 <h2>Inquiries & Messages</h2>
                 <p>Chat with potential clients and manage existing inquiries.</p>
                 <a href="/current-system/studio/messages" class="btn">Open Inbox <span id="moduleMsgBadge" class="badge">0</span></a>
             </div>
 
-            <div class="module-card <?= $canAccessBookings ? '' : 'locked' ?>">
+            <div class="card module-card <?= $canAccessBookings ? '' : 'locked' ?>">
                 <div class="module-icon">📅</div>
                 <h2>Booking & Pipeline Management</h2>
                 <p>Manage your reservation calendar, track the logistics pipeline from booking to completion, and handle manual entries.</p>
@@ -356,7 +308,7 @@
                 <?php endif; ?>
             </div>
             
-            <div class="module-card <?= $canAccessInventory ? '' : 'locked' ?>">
+            <div class="card module-card <?= $canAccessInventory ? '' : 'locked' ?>">
                 <div class="module-icon">📦</div>
                 <h2>Equipment & Inventory</h2>
                 <p>Track your gear's condition and stock levels. Automatically synced with Equipment Marketplace deliveries.</p>
@@ -372,7 +324,7 @@
                 <?php endif; ?>
             </div>
             
-            <div class="module-card <?= $canAccessServices ? '' : 'locked' ?>">
+            <div class="card module-card <?= $canAccessServices ? '' : 'locked' ?>">
                 <div class="module-icon">🎯</div>
                 <h2>Service Catalog & Packages</h2>
                 <p>Define your photography packages, set public pricing, and manage your service inclusions.</p>
@@ -388,7 +340,7 @@
                 <?php endif; ?>
             </div>
             
-            <div class="module-card <?= $canAccessProduction ? '' : 'locked' ?>">
+            <div class="card module-card <?= $canAccessProduction ? '' : 'locked' ?>">
                 <div class="module-icon">🎬</div>
                 <h2>Production & Fulfillment</h2>
                 <p>Control the raw media upload pipeline. Track photos as they move from Lead Photographers to Editors, and audit final outputs before publishing to the public gallery.</p>
@@ -404,7 +356,7 @@
                 <?php endif; ?>
             </div>
             
-            <div class="module-card <?= $canAccessRecommendations ? '' : 'locked' ?>">
+            <div class="card module-card <?= $canAccessRecommendations ? '' : 'locked' ?>">
                 <div class="module-icon">📋</div>
                 <h2>Product Recommendations</h2>
                 <p>Review equipment recommendations submitted by your studio employees. Approve or reject product evaluation reports.</p>
@@ -421,7 +373,7 @@
             </div>
             
                         
-            <div class="module-card <?= $canAccessMarketplace ? '' : 'locked' ?>">
+            <div class="card module-card <?= $canAccessMarketplace ? '' : 'locked' ?>">
                 <div class="module-icon">🛒</div>
                 <h2>Equipments & Supplies Marketplace</h2>
                 <p>Browse verified suppliers, compare wholesale gear, and order equipment using your Investment Budget.</p>
